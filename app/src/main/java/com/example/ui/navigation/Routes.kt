@@ -12,4 +12,8 @@ data object BlockedRoute
 data object SettingsRoute
 
 @Serializable
-data class ConversationRoute(val threadKey: String)
+data class ConversationRoute(
+    val threadKey: String,
+    val initialSearchQuery: String = "",
+    val targetMessageId: Long? = null
+)

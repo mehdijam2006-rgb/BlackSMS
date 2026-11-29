@@ -56,11 +56,16 @@ object SmsNotificationHelper {
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
+        val immutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
         val contentPendingIntent = PendingIntent.getActivity(
             context,
             safeNotifId * 10 + 1,
             openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            immutableFlag
         )
 
         // 2. "Mark as read" / "مطالعه کردم" action
@@ -74,7 +79,7 @@ object SmsNotificationHelper {
             context,
             safeNotifId * 10 + 2,
             markReadIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            immutableFlag
         )
         val markReadAction = NotificationCompat.Action.Builder(
             0,

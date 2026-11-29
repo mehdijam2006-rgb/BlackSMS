@@ -78,12 +78,15 @@ object DeviceContactsManager {
             val resolved = ResolvedContact(name = c.name, photoUri = c.photoUri)
             map[c.normalizedKey] = resolved
             val threadKey = SenderClassifier.extractThreadKey(c.phoneNumber)
-            if (threadKey.isNotBlank()) {
-                map.putIfAbsent(threadKey, resolved)
+            if (threadKey.isNotBlank() && !map.containsKey(threadKey)) {
+                map[threadKey] = resolved
             }
             val digits = PersianTextNormalizer.normalizeDigits(c.phoneNumber).filter { it.isDigit() }
             if (digits.length >= 10) {
-                map.putIfAbsent(digits.takeLast(10), resolved)
+                val tail10 = digits.takeLast(10)
+                if (!map.containsKey(tail10)) {
+                    map[tail10] = resolved
+                }
             }
         }
         return map

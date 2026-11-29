@@ -123,6 +123,7 @@ fun SmartSmsApp(
     val blockedCount by viewModel.blockedCount.collectAsStateWithLifecycle()
     val unseenBlockedCount by viewModel.unseenBlockedCount.collectAsStateWithLifecycle()
     val threads by viewModel.filteredThreads.collectAsStateWithLifecycle()
+    val matchingInboxMessages by viewModel.matchingInboxMessages.collectAsStateWithLifecycle()
     val selectedThreadKeys by viewModel.selectedThreadKeys.collectAsStateWithLifecycle()
     val inboxSearch by viewModel.inboxSearch.collectAsStateWithLifecycle()
     val inboxFilter by viewModel.inboxFilter.collectAsStateWithLifecycle()
@@ -375,49 +376,57 @@ fun SmartSmsApp(
                     },
                     bottomBar = {
                         if (!isConversationScreen && !useRail) {
-                            NavigationBar {
-                                navItems.forEach { item ->
-                                    val selected = currentDest?.hasRoute(item.route::class) == true
-                                    val badgeCount = when (item.route) {
-                                        InboxRoute -> unreadCount
-                                        BlockedRoute -> unseenBlockedCount
-                                        else -> 0
-                                    }
-                                    NavigationBarItem(
-                                        selected = selected,
-                                        onClick = {
-                                            navController.navigate(item.route) {
-                                                popUpTo(navController.graph.findStartDestination().id) {
-                                                    saveState = true
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                NavigationBar {
+                                    navItems.forEach { item ->
+                                        val selected = currentDest?.hasRoute(item.route::class) == true
+                                        val badgeCount = when (item.route) {
+                                            InboxRoute -> unreadCount
+                                            BlockedRoute -> unseenBlockedCount
+                                            else -> 0
+                                        }
+                                        NavigationBarItem(
+                                            selected = selected,
+                                            onClick = {
+                                                navController.navigate(item.route) {
+                                                    popUpTo(navController.graph.findStartDestination().id) {
+                                                        saveState = true
+                                                    }
+                                                    launchSingleTop = true
+                                                    restoreState = true
                                                 }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = {
-                                            BadgedBox(
-                                                badge = {
-                                                    if (badgeCount > 0) {
-                                                        Badge {
-                                                            Text(
-                                                                PersianFormatters.formatDigits(
-                                                                    badgeCount.toString(),
-                                                                    strings.language
-                                                                )
-                                                            )
+                                            },
+                                            icon = {
+                                                BadgedBox(
+                                                    badge = {
+                                                        if (badgeCount > 0) {
+                                                            Badge {
+                                                                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                                                                    Text(
+                                                                        PersianFormatters.formatDigits(
+                                                                            badgeCount.toString(),
+                                                                            strings.language
+                                                                        )
+                                                                    )
+                                                                }
+                                                            }
                                                         }
                                                     }
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                                        contentDescription = item.label
+                                                    )
                                                 }
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                                    contentDescription = item.label
-                                                )
-                                            }
-                                        },
-                                        label = { Text(item.label, maxLines = 1) },
-                                        modifier = Modifier.testTag(item.testTag)
-                                    )
+                                            },
+                                            label = {
+                                                CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
+                                                    Text(item.label, maxLines = 1)
+                                                }
+                                            },
+                                            modifier = Modifier.testTag(item.testTag)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -484,6 +493,7 @@ fun SmartSmsApp(
                             composable<InboxRoute> {
                                 InboxScreen(
                                     threads = threads,
+                                    matchingMessages = matchingInboxMessages,
                                     selectedThreadKeys = selectedThreadKeys,
                                     searchQuery = inboxSearch,
                                     isSearchOpen = isInboxSearchOpen,
@@ -497,7 +507,21 @@ fun SmartSmsApp(
                                     onCloseSearch = { isInboxSearchOpen = false },
                                     onFilterChange = viewModel::setInboxFilter,
                                     onOpenConversation = { threadKey ->
-                                        navController.navigate(ConversationRoute(threadKey))
+                                        navController.navigate(
+                                            ConversationRoute(
+                                                threadKey = threadKey,
+                                                initialSearchQuery = inboxSearch
+                                            )
+                                        )
+                                    },
+                                    onOpenMessageInConversation = { threadKey, query, messageId ->
+                                        navController.navigate(
+                                            ConversationRoute(
+                                                threadKey = threadKey,
+                                                initialSearchQuery = query,
+                                                targetMessageId = messageId
+                                            )
+                                        )
                                     },
                                     onToggleSelectThread = viewModel::toggleThreadSelection,
                                     onClearSelection = viewModel::clearThreadSelection,
@@ -580,6 +604,8 @@ fun SmartSmsApp(
                                     messages = threadMessages,
                                     resolvedContact = resolvedContact,
                                     activeSims = activeSims,
+                                    initialSearchQuery = route.initialSearchQuery,
+                                    targetMessageId = route.targetMessageId,
                                     onBack = { navController.popBackStack() },
                                     onMarkRead = { sender ->
                                         viewModel.markThreadRead(route.threadKey, sender)

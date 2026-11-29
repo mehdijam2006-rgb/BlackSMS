@@ -157,7 +157,15 @@ data class AppStrings(
     val viewMessageBtn: String,
     val requestExplanationBtn: String,
     val hideExplanationBtn: String,
-    val noExplanationAvailable: String
+    val noExplanationAvailable: String,
+    // Search enhancements
+    val searchInChatHint: String,
+    val searchMatchCounter: (Int, Int) -> String,
+    val searchNoMatches: String,
+    val searchThreadsHeader: (Int) -> String,
+    val searchMessagesHeader: (Int) -> String,
+    val searchYouPrefix: String,
+    val messageActionsDesc: String
 )
 
 val PersianStrings = AppStrings(
@@ -307,7 +315,14 @@ val PersianStrings = AppStrings(
     viewMessageBtn = "مشاهده",
     requestExplanationBtn = "توضیح مسدودسازی",
     hideExplanationBtn = "پنهان کردن توضیح",
-    noExplanationAvailable = "این پیام به‌صورت دستی یا با فیلترهای شما مسدود شده است."
+    noExplanationAvailable = "این پیام به‌صورت دستی یا با فیلترهای شما مسدود شده است.",
+    searchInChatHint = "جست‌وجو در این گفتگو...",
+    searchMatchCounter = { current, total -> "$current از $total" },
+    searchNoMatches = "موردی پیدا نشد",
+    searchThreadsHeader = { count -> "گفتگوها ($count)" },
+    searchMessagesHeader = { count -> "پیام‌های یافت‌شده ($count)" },
+    searchYouPrefix = "شما: ",
+    messageActionsDesc = "گزینه‌های پیام"
 )
 
 val EnglishStrings = AppStrings(
@@ -457,7 +472,14 @@ val EnglishStrings = AppStrings(
     viewMessageBtn = "View",
     requestExplanationBtn = "Why blocked?",
     hideExplanationBtn = "Hide details",
-    noExplanationAvailable = "Blocked manually or by your active filters."
+    noExplanationAvailable = "Blocked manually or by your active filters.",
+    searchInChatHint = "Search in conversation...",
+    searchMatchCounter = { current, total -> "$current / $total" },
+    searchNoMatches = "No matches",
+    searchThreadsHeader = { count -> "Conversations ($count)" },
+    searchMessagesHeader = { count -> "Matching messages ($count)" },
+    searchYouPrefix = "You: ",
+    messageActionsDesc = "Message options"
 )
 
 val LocalStrings = staticCompositionLocalOf { PersianStrings }

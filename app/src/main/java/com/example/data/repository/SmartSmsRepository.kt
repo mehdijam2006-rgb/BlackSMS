@@ -85,36 +85,45 @@ class SmartSmsRepository(
         messageDao.observeThreadMessages(threadKey)
 
     /**
-     * Initializes default filter switches only — NO demo/sample messages are seeded.
+     * Initializes default filter switches and starter blocked phrases once — NO demo/sample messages are seeded.
      */
     suspend fun ensureSeeded() {
         val currentSettings = settingsPrefs.getSettingsOnce()
-        if (filterRuleDao.getRuleCount() > 0) {
-            if (!currentSettings.hasSeededInitialData) settingsPrefs.markSeeded()
-            return
-        }
-
-        val starterRules = listOf(
-            FilterRuleEntity(
-                name = "auto_promo_senders",
-                ruleTarget = RuleTarget.SENDER,
-                matchType = MatchType.BRAND_OR_PROMO_SENDER,
-                pattern = "AD-SMS, AD-, PROMO, TABLIGH, OFFER",
-                exceptionPattern = "کد تایید, رمز پویا",
-                priority = 95,
-                isEnabled = true
-            ),
-            FilterRuleEntity(
-                name = "auto_unknown_senders",
-                ruleTarget = RuleTarget.SENDER,
-                matchType = MatchType.UNKNOWN_OR_PRIVATE,
-                pattern = "",
-                priority = 90,
-                isEnabled = true
+        if (filterRuleDao.getRuleCount() == 0) {
+            val starterRules = listOf(
+                FilterRuleEntity(
+                    name = "auto_promo_senders",
+                    ruleTarget = RuleTarget.SENDER,
+                    matchType = MatchType.BRAND_OR_PROMO_SENDER,
+                    pattern = "AD-SMS, AD-, PROMO, TABLIGH, OFFER",
+                    exceptionPattern = "کد تایید, رمز پویا",
+                    priority = 95,
+                    isEnabled = true
+                ),
+                FilterRuleEntity(
+                    name = "auto_unknown_senders",
+                    ruleTarget = RuleTarget.SENDER,
+                    matchType = MatchType.UNKNOWN_OR_PRIVATE,
+                    pattern = "",
+                    priority = 90,
+                    isEnabled = true
+                )
             )
-        )
-        filterRuleDao.insertRules(starterRules)
-        settingsPrefs.markSeeded()
+            filterRuleDao.insertRules(starterRules)
+        }
+        if (!currentSettings.hasSeededInitialData) {
+            settingsPrefs.markSeeded()
+        }
+        if (!currentSettings.hasSeededDefaultPhrases) {
+            DEFAULT_BLOCKED_PHRASES.forEach { phrase ->
+                addBlockedPhrase(phrase)
+            }
+            settingsPrefs.markDefaultPhrasesSeeded()
+        }
+    }
+
+    companion object {
+        val DEFAULT_BLOCKED_PHRASES = listOf("لغو11", "لغو 11")
     }
 
     /**

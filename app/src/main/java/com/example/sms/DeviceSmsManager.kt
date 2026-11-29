@@ -45,9 +45,11 @@ object DeviceSmsManager {
 
     @SuppressLint("MissingPermission")
     fun getActiveSims(context: Context): List<SimCardInfo> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return emptyList()
         if (!DefaultSmsHelper.hasPhoneStatePermission(context)) return emptyList()
         return try {
-            val subManager = context.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
+            val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                ?: return emptyList()
             val list = subManager.activeSubscriptionInfoList.orEmpty()
             list.sortedBy { it.simSlotIndex }.map { info ->
                 SimCardInfo(
@@ -66,15 +68,19 @@ object DeviceSmsManager {
     @SuppressLint("MissingPermission")
     fun buildSubIdToSlotMap(context: Context): Map<Int, Int> {
         val result = linkedMapOf<Int, Int>()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) return result
         if (!DefaultSmsHelper.hasPhoneStatePermission(context)) return result
         try {
-            val subManager = context.getSystemService(SubscriptionManager::class.java) ?: return result
+            val subManager = context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE) as? SubscriptionManager
+                ?: return result
             val allInfos = buildList {
                 subManager.activeSubscriptionInfoList?.let { addAll(it) }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     runCatching { subManager.completeActiveSubscriptionInfoList }.getOrNull()?.let { addAll(it) }
                 }
-                runCatching { subManager.accessibleSubscriptionInfoList }.getOrNull()?.let { addAll(it) }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    runCatching { subManager.accessibleSubscriptionInfoList }.getOrNull()?.let { addAll(it) }
+                }
                 for (slot in 0..1) {
                     runCatching { subManager.getActiveSubscriptionInfoForSimSlotIndex(slot) }.getOrNull()?.let { add(it) }
                 }
@@ -130,7 +136,7 @@ object DeviceSmsManager {
         }
 
         val subCandidates = listOf(
-            SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX,
+            "android.telephony.extra.SUBSCRIPTION_INDEX",
             "subscription",
             "sub_id"
         )
@@ -417,11 +423,18 @@ object DeviceSmsManager {
 
     private fun resolveSmsManager(context: Context, subscriptionId: Int?): SmsManager? {
         return if (subscriptionId != null && subscriptionId >= 0) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                context.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subscriptionId)
-            } else {
-                @Suppress("DEPRECATION")
-                SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                    context.getSystemService(SmsManager::class.java)?.createForSubscriptionId(subscriptionId)
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 -> {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+                }
+                else -> {
+                    @Suppress("DEPRECATION")
+                    SmsManager.getDefault()
+                }
             }
         } else {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -447,6 +460,11 @@ object DeviceSmsManager {
 
         return try {
             val smsManager = resolveSmsManager(context, subscriptionId) ?: return SendSmsOutcome(false)
+            val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            } else {
+                PendingIntent.FLAG_UPDATE_CURRENT
+            }
 
             val sentPendingIntent = PendingIntent.getBroadcast(
                 context,
@@ -455,7 +473,7 @@ object DeviceSmsManager {
                     action = SmsStatusReceiver.ACTION_SMS_SENT
                     putExtra(SmsStatusReceiver.EXTRA_MESSAGE_ID, messageId)
                 },
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                pendingFlags
             )
 
             val deliveryPendingIntent = if (requestDeliveryReport) {
@@ -466,7 +484,7 @@ object DeviceSmsManager {
                         action = SmsStatusReceiver.ACTION_SMS_DELIVERED
                         putExtra(SmsStatusReceiver.EXTRA_MESSAGE_ID, messageId)
                     },
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    pendingFlags
                 )
             } else {
                 null
@@ -534,7 +552,7 @@ object DeviceSmsManager {
                 put(Telephony.Sms.READ, 0)
                 put(Telephony.Sms.SEEN, 0)
                 put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_INBOX)
-                if (subscriptionId != null && subscriptionId >= 0) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && subscriptionId != null && subscriptionId >= 0) {
                     put(Telephony.Sms.SUBSCRIPTION_ID, subscriptionId)
                 }
             }
@@ -560,7 +578,7 @@ object DeviceSmsManager {
                 put(Telephony.Sms.DATE, timestamp)
                 put(Telephony.Sms.READ, 1)
                 put(Telephony.Sms.TYPE, Telephony.Sms.MESSAGE_TYPE_SENT)
-                if (subscriptionId != null && subscriptionId >= 0) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1 && subscriptionId != null && subscriptionId >= 0) {
                     put(Telephony.Sms.SUBSCRIPTION_ID, subscriptionId)
                 }
             }

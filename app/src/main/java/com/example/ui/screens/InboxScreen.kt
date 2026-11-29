@@ -70,11 +70,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ThreadSummary
 import com.example.domain.model.OtpExtractor
+import com.example.domain.model.PersianTextNormalizer
 import com.example.domain.model.SenderType
 import com.example.ui.components.AppIcons
 import com.example.ui.components.EmptyStateBanner
@@ -92,10 +96,12 @@ import com.example.ui.theme.SkyBlue
 import com.example.ui.theme.SoftViolet
 import com.example.ui.theme.TangerineOrange
 import com.example.ui.viewmodel.InboxFilterTab
+import com.example.ui.viewmodel.SearchMessageMatch
 
 @Composable
 fun InboxScreen(
     threads: List<ThreadSummary>,
+    matchingMessages: List<SearchMessageMatch> = emptyList(),
     selectedThreadKeys: Set<String>,
     searchQuery: String,
     isSearchOpen: Boolean,
@@ -109,6 +115,9 @@ fun InboxScreen(
     onCloseSearch: () -> Unit,
     onFilterChange: (InboxFilterTab) -> Unit,
     onOpenConversation: (String) -> Unit,
+    onOpenMessageInConversation: (threadKey: String, searchQuery: String, messageId: Long) -> Unit = { key, _, _ ->
+        onOpenConversation(key)
+    },
     onToggleSelectThread: (String) -> Unit,
     onClearSelection: () -> Unit,
     onBatchArchive: () -> Unit,
@@ -307,7 +316,13 @@ fun InboxScreen(
                 }
             }
 
-            if (threads.isEmpty()) {
+            val isSearching = PersianTextNormalizer.normalizePersian(searchQuery).isNotEmpty()
+            if (isSearching && matchingMessages.isEmpty() && threads.isEmpty()) {
+                EmptyStateBanner(
+                    title = strings.searchNoMatches,
+                    subtitle = strings.searchInboxHint
+                )
+            } else if (!isSearching && threads.isEmpty()) {
                 EmptyStateBanner(
                     title = strings.emptyInboxTitle,
                     subtitle = strings.emptyInboxSubtitle
@@ -318,6 +333,49 @@ fun InboxScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    if (isSearching && matchingMessages.isNotEmpty()) {
+                        item(key = "search_messages_header") {
+                            Text(
+                                text = PersianFormatters.formatDigits(
+                                    strings.searchMessagesHeader(matchingMessages.size),
+                                    strings.language
+                                ),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                    .testTag("inbox_search_messages_header")
+                            )
+                        }
+                        items(matchingMessages, key = { "search_msg_${it.message.id}" }) { match ->
+                            SearchMessageMatchCard(
+                                match = match,
+                                showSimBadge = showSimBadge || match.message.simSlot > 1,
+                                onClick = {
+                                    onOpenMessageInConversation(
+                                        match.message.threadKey,
+                                        searchQuery,
+                                        match.message.id
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    if (isSearching && threads.isNotEmpty()) {
+                        item(key = "search_threads_header") {
+                            Text(
+                                text = PersianFormatters.formatDigits(
+                                    strings.searchThreadsHeader(threads.size),
+                                    strings.language
+                                ),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 2.dp)
+                            )
+                        }
+                    }
+
                     items(threads, key = { it.threadKey }) { thread ->
                         ThreadCard(
                             thread = thread,
@@ -772,6 +830,131 @@ private fun ThreadCard(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SearchMessageMatchCard(
+    match: SearchMessageMatch,
+    showSimBadge: Boolean,
+    onClick: () -> Unit
+) {
+    val strings = LocalStrings.current
+    val msg = match.message
+    val highlightedBody = remember(msg.body, match.matchRanges, msg.isOutgoing, strings.searchYouPrefix) {
+        val firstMatchStart = match.matchRanges.firstOrNull()?.first ?: 0
+        val clipStart = if (firstMatchStart > 60) (firstMatchStart - 28).coerceAtLeast(0) else 0
+        val snippet = if (clipStart > 0) "..." + msg.body.substring(clipStart) else msg.body
+        val offsetShift = if (clipStart > 0) 3 - clipStart else 0
+        val prefix = if (msg.isOutgoing) strings.searchYouPrefix else ""
+        buildAnnotatedString {
+            if (prefix.isNotEmpty()) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = NeonCyan)) {
+                    append(prefix)
+                }
+            }
+            var cursor = 0
+            for (rawRange in match.matchRanges) {
+                val start = (rawRange.first + offsetShift).coerceIn(0, snippet.length)
+                val endExclusive = (rawRange.last + 1 + offsetShift).coerceIn(start, snippet.length)
+                if (start > cursor) {
+                    append(snippet.substring(cursor, start))
+                }
+                if (endExclusive > start) {
+                    withStyle(
+                        SpanStyle(
+                            background = AmberGold.copy(alpha = 0.45f),
+                            color = Color.Black,
+                            fontWeight = FontWeight.Bold
+                        )
+                    ) {
+                        append(snippet.substring(start, endExclusive))
+                    }
+                }
+                cursor = maxOf(cursor, endExclusive)
+            }
+            if (cursor < snippet.length) {
+                append(snippet.substring(cursor))
+            }
+        }
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("search_match_card_${msg.id}"),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
+        ),
+        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = match.threadTitle,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (match.isArchived) {
+                        Surface(
+                            color = ElectricIndigo.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = strings.badgeArchived,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ElectricIndigo,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                    if (showSimBadge && msg.simSlot > 0) {
+                        val simTint = if (msg.simSlot == 2) AmberGold else NeonCyan
+                        Surface(
+                            color = simTint.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(6.dp)
+                        ) {
+                            Text(
+                                text = PersianFormatters.formatDigits("SIM ${msg.simSlot}", strings.language),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = simTint,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = PersianFormatters.formatRelativeOrTime(msg.timestamp, strings.language),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Text(
+                text = highlightedBody,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

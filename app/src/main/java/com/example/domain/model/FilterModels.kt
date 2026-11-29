@@ -120,6 +120,67 @@ object PersianTextNormalizer {
             else -> digitsOnly
         }
     }
+
+    /**
+     * Finds every non-overlapping occurrence of [query] inside [rawText] using Persian/Arabic
+     * and digit normalization while mapping match bounds back to exact indices in [rawText].
+     */
+    fun findNormalizedMatchRanges(rawText: String, query: String): List<IntRange> {
+        val normQuery = normalizePersian(query)
+        if (normQuery.isEmpty() || rawText.isEmpty()) return emptyList()
+
+        val normChars = StringBuilder(rawText.length)
+        val rawIndexMap = ArrayList<Int>(rawText.length)
+
+        for (i in rawText.indices) {
+            val rawCh = rawText[i]
+            val mappedDigit = when (rawCh) {
+                in '۰'..'۹' -> ('0'.code + (rawCh.code - '۰'.code)).toChar()
+                in '٠'..'٩' -> ('0'.code + (rawCh.code - '٠'.code)).toChar()
+                else -> rawCh
+            }
+            if (mappedDigit in '\u064B'..'\u065F' || mappedDigit == '\u0670' || mappedDigit in '\u06D6'..'\u06ED') {
+                continue
+            }
+            val unified = when (mappedDigit) {
+                'ي', 'ى' -> 'ی'
+                'ك' -> 'ک'
+                'ة' -> 'ه'
+                'ؤ' -> 'و'
+                'إ', 'أ' -> 'ا'
+                '\u200C' -> ' '
+                else -> if (mappedDigit.isWhitespace()) ' ' else mappedDigit.lowercaseChar()
+            }
+            if (unified == ' ') {
+                if (normChars.isNotEmpty() && normChars[normChars.length - 1] != ' ') {
+                    normChars.append(' ')
+                    rawIndexMap.add(i)
+                }
+            } else {
+                normChars.append(unified)
+                rawIndexMap.add(i)
+            }
+        }
+        if (normChars.isNotEmpty() && normChars[normChars.length - 1] == ' ') {
+            normChars.deleteCharAt(normChars.length - 1)
+            rawIndexMap.removeAt(rawIndexMap.lastIndex)
+        }
+
+        val normText = normChars.toString()
+        if (normText.length < normQuery.length) return emptyList()
+
+        val ranges = mutableListOf<IntRange>()
+        var searchFrom = 0
+        while (searchFrom <= normText.length - normQuery.length) {
+            val found = normText.indexOf(normQuery, searchFrom)
+            if (found < 0) break
+            val startRaw = rawIndexMap[found]
+            val endRaw = rawIndexMap[found + normQuery.length - 1]
+            ranges.add(startRaw..endRaw)
+            searchFrom = found + normQuery.length
+        }
+        return ranges
+    }
 }
 
 object SenderClassifier {

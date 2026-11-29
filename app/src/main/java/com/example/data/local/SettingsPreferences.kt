@@ -24,7 +24,8 @@ data class AppSettings(
     val notificationsEnabled: Boolean = true,
     val deliveryReportsEnabled: Boolean = true,
     val lastSeenBlockedCount: Int = 0,
-    val hasSeededInitialData: Boolean = false
+    val hasSeededInitialData: Boolean = false,
+    val hasSeededDefaultPhrases: Boolean = false
 )
 
 class SettingsPreferences(private val context: Context) {
@@ -37,6 +38,7 @@ class SettingsPreferences(private val context: Context) {
         val DELIVERY_REPORTS_ENABLED = booleanPreferencesKey("delivery_reports_enabled")
         val LAST_SEEN_BLOCKED_COUNT = intPreferencesKey("last_seen_blocked_count")
         val HAS_SEEDED = booleanPreferencesKey("has_seeded_initial_data")
+        val HAS_SEEDED_DEFAULT_PHRASES = booleanPreferencesKey("has_seeded_default_phrases")
     }
 
     val settingsFlow: Flow<AppSettings> = context.smartSmsDataStore.data.map { prefs ->
@@ -53,7 +55,8 @@ class SettingsPreferences(private val context: Context) {
             notificationsEnabled = prefs[Keys.NOTIFICATIONS_ENABLED] ?: true,
             deliveryReportsEnabled = prefs[Keys.DELIVERY_REPORTS_ENABLED] ?: true,
             lastSeenBlockedCount = prefs[Keys.LAST_SEEN_BLOCKED_COUNT] ?: 0,
-            hasSeededInitialData = prefs[Keys.HAS_SEEDED] ?: false
+            hasSeededInitialData = prefs[Keys.HAS_SEEDED] ?: false,
+            hasSeededDefaultPhrases = prefs[Keys.HAS_SEEDED_DEFAULT_PHRASES] ?: false
         )
     }
 
@@ -85,5 +88,9 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun markSeeded() {
         context.smartSmsDataStore.edit { it[Keys.HAS_SEEDED] = true }
+    }
+
+    suspend fun markDefaultPhrasesSeeded() {
+        context.smartSmsDataStore.edit { it[Keys.HAS_SEEDED_DEFAULT_PHRASES] = true }
     }
 }

@@ -51,6 +51,13 @@ import kotlinx.coroutines.withContext
 enum class InboxFilterTab { ALL, UNREAD, ARCHIVED }
 enum class BlockedFilterTab { ALL, SMART, MANUAL, ALPHANUMERIC }
 
+data class SearchMessageMatch(
+    val message: MessageEntity,
+    val threadTitle: String,
+    val isArchived: Boolean,
+    val matchRanges: List<IntRange>
+)
+
 class SmartSmsViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
@@ -188,6 +195,29 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
             }
         }
         ThreadSearchHelper.filterThreads(
+            threads = resolvedThreads,
+            allMessages = allMessages,
+            query = query,
+            tab = tab
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val matchingInboxMessages: StateFlow<List<SearchMessageMatch>> = combine(
+        repository.inboxThreads,
+        repository.allInboxAndArchivedMessages,
+        contactLookup,
+        _inboxSearch,
+        _inboxFilter
+    ) { threads, allMessages, lookup, query, tab ->
+        val resolvedThreads = threads.map { t ->
+            val resolved = DeviceContactsManager.resolveSender(t.senderRaw, lookup)
+            if (resolved != null) {
+                t.copy(contactName = resolved.name, contactPhotoUri = resolved.photoUri)
+            } else {
+                t
+            }
+        }
+        ThreadSearchHelper.findMatchingMessages(
             threads = resolvedThreads,
             allMessages = allMessages,
             query = query,
@@ -607,5 +637,45 @@ object ThreadSearchHelper {
                 null
             }
         }
+    }
+
+    /**
+     * Returns EVERY individual non-blocked message matching [query] across all conversations
+     * eligible under [tab] (newest-first), never collapsing multiple matches in the same chat.
+     */
+    fun findMatchingMessages(
+        threads: List<ThreadSummary>,
+        allMessages: List<MessageEntity>,
+        query: String,
+        tab: InboxFilterTab
+    ): List<SearchMessageMatch> {
+        if (PersianTextNormalizer.normalizePersian(query).isEmpty()) return emptyList()
+        val threadByKey = threads.associateBy { it.threadKey }
+
+        return allMessages
+            .asSequence()
+            .filter { !it.isBlocked }
+            .mapNotNull { msg ->
+                val thread = threadByKey[msg.threadKey] ?: return@mapNotNull null
+                val tabMatch = when (tab) {
+                    InboxFilterTab.ALL -> true
+                    InboxFilterTab.UNREAD -> !thread.isArchived && thread.unreadCount > 0
+                    InboxFilterTab.ARCHIVED -> thread.isArchived
+                }
+                if (!tabMatch) return@mapNotNull null
+                val ranges = PersianTextNormalizer.findNormalizedMatchRanges(msg.body, query)
+                if (ranges.isEmpty()) return@mapNotNull null
+                SearchMessageMatch(
+                    message = msg,
+                    threadTitle = thread.displayTitle,
+                    isArchived = thread.isArchived,
+                    matchRanges = ranges
+                )
+            }
+            .sortedWith(
+                compareByDescending<SearchMessageMatch> { it.message.timestamp }
+                    .thenByDescending { it.message.id }
+            )
+            .toList()
     }
 }

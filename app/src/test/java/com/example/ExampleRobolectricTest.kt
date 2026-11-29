@@ -551,4 +551,81 @@ class ExampleRobolectricTest {
         val updatedSimThread = repository.inboxThreads.first().first { it.senderDisplay == "+989123334455" }
         assertEquals(2, updatedSimThread.lastSimSlot)
     }
+
+    @Test
+    fun `search returns all 50 matching messages containing سلام in one contact rather than only latest`() = runBlocking {
+        repository.ensureSeeded()
+        val now = System.currentTimeMillis()
+        val records = (1..50).map { index ->
+            DeviceSmsRecord(
+                systemId = 10_000L + index,
+                senderRaw = "+989127778899",
+                body = "سلام پیام شماره $index برای تست جستجو",
+                timestamp = now + index * 1_000L,
+                isOutgoing = index % 2 == 0,
+                isRead = true,
+                simSlot = 1
+            )
+        } + DeviceSmsRecord(
+            systemId = 10_999L,
+            senderRaw = "+989127778899",
+            body = "خداحافظ این آخرین پیام بدون کلمه کلیدی است",
+            timestamp = now + 99_000L,
+            isOutgoing = false,
+            isRead = true,
+            simSlot = 1
+        )
+        repository.syncDeviceRecords(records)
+
+        val threads = repository.inboxThreads.first()
+        val allMessages = repository.allInboxAndArchivedMessages.first()
+
+        // Thread list matches the thread even though the latest message does not contain "سلام"
+        val matchedThreads = ThreadSearchHelper.filterThreads(threads, allMessages, "سلام", InboxFilterTab.ALL)
+        assertEquals(1, matchedThreads.size)
+
+        // Message-level search MUST return all 50 messages containing "سلام"
+        val matchedMessages = ThreadSearchHelper.findMatchingMessages(threads, allMessages, "سلام", InboxFilterTab.ALL)
+        assertEquals(50, matchedMessages.size)
+        assertTrue(matchedMessages.all { it.matchRanges.size == 1 })
+
+        // Multiple occurrences within a single message & Arabic-Persian normalization
+        val multiRanges = com.example.domain.model.PersianTextNormalizer.findNormalizedMatchRanges(
+            "سلام دوست من، سلام دوباره و سَلام آخر",
+            "سلام"
+        )
+        assertEquals(3, multiRanges.size)
+    }
+
+    @Test
+    fun `default blocked phrases laghv11 and laghv 11 are seeded once and stay deleted after user removal`() = runBlocking {
+        repository.ensureSeeded()
+
+        val seededEntries = repository.allListEntries.first()
+        val laghvNoSpace = seededEntries.firstOrNull { it.value == "لغو11" }
+        val laghvWithSpace = seededEntries.firstOrNull { it.value == "لغو 11" }
+        assertNotNull(laghvNoSpace)
+        assertNotNull(laghvWithSpace)
+
+        val blocked = repository.processAndStoreIncomingMessage(
+            senderRaw = "+989123456789",
+            body = "برای توقف پیامک‌ها لغو 11 را بفرستید"
+        )!!
+        assertTrue(blocked.decision.shouldBlock)
+
+        // User deletes both default phrases
+        repository.deleteListEntry(laghvNoSpace!!.id)
+        repository.deleteListEntry(laghvWithSpace!!.id)
+
+        // Re-running ensureSeeded on future app launches must NOT restore user-deleted default phrases
+        repository.ensureSeeded()
+        val remainingEntries = repository.allListEntries.first()
+        assertFalse(remainingEntries.any { it.value == "لغو11" || it.value == "لغو 11" })
+
+        val allowedAfterDelete = repository.processAndStoreIncomingMessage(
+            senderRaw = "+989123456789",
+            body = "تست عبارت لغو11 پس از حذف"
+        )!!
+        assertFalse(allowedAfterDelete.decision.shouldBlock)
+    }
 }

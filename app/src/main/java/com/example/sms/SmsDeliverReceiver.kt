@@ -59,7 +59,7 @@ private fun handleIncomingSmsIntent(
     }
     val simSlot = DeviceSmsManager.resolveSimSlotFromIntent(appContext, intent)
     val subscriptionId = intent.extras?.let { extras ->
-        listOf(android.telephony.SubscriptionManager.EXTRA_SUBSCRIPTION_INDEX, "subscription", "sub_id")
+        listOf("android.telephony.extra.SUBSCRIPTION_INDEX", "subscription", "sub_id")
             .firstNotNullOfOrNull { key ->
                 if (extras.containsKey(key)) extras.getInt(key, -1).takeIf { it >= 0 } else null
             }
