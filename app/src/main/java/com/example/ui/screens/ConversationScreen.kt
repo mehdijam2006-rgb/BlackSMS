@@ -229,7 +229,10 @@ fun ConversationScreen(
         }
     }
 
-    LaunchedEffect(threadKey, senderRaw) {
+    val unreadIncomingCount = remember(messages) {
+        messages.count { !it.isRead && !it.isOutgoing }
+    }
+    LaunchedEffect(threadKey, senderRaw, messages.size, unreadIncomingCount) {
         onMarkRead(senderRaw)
     }
 

@@ -628,4 +628,48 @@ class ExampleRobolectricTest {
         )!!
         assertFalse(allowedAfterDelete.decision.shouldBlock)
     }
+
+    @Test
+    fun `opening a conversation cancels all notifications for that thread while keeping others`() {
+        val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val shadowNotifManager = Shadows.shadowOf(notifManager)
+        val appShadow = Shadows.shadowOf(context.applicationContext as android.app.Application)
+        appShadow.grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
+        SmsNotificationHelper.notifyAllowedMessage(
+            context = context,
+            senderDisplay = "مخاطب اول",
+            body = "پیام اول از مخاطب اول",
+            messageId = 101,
+            notificationsEnabled = true,
+            senderRaw = "+989121111111",
+            threadKey = "09121111111"
+        )
+        SmsNotificationHelper.notifyAllowedMessage(
+            context = context,
+            senderDisplay = "مخاطب اول",
+            body = "پیام دوم از مخاطب اول",
+            messageId = 102,
+            notificationsEnabled = true,
+            senderRaw = "+989121111111",
+            threadKey = "09121111111"
+        )
+        SmsNotificationHelper.notifyAllowedMessage(
+            context = context,
+            senderDisplay = "مخاطب دوم",
+            body = "پیام از مخاطب دوم",
+            messageId = 201,
+            notificationsEnabled = true,
+            senderRaw = "+989122222222",
+            threadKey = "09122222222"
+        )
+        assertEquals(3, shadowNotifManager.allNotifications.size)
+
+        SmsNotificationHelper.cancelThreadNotifications(context, "09121111111")
+        assertEquals(1, shadowNotifManager.allNotifications.size)
+        assertEquals(
+            "09122222222",
+            shadowNotifManager.allNotifications.single().extras.getString(SmsNotificationHelper.EXTRA_THREAD_KEY)
+        )
+    }
 }

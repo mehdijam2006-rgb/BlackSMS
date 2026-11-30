@@ -17,11 +17,13 @@ import com.example.domain.model.SenderType
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.PersianStrings
+import com.example.ui.screens.BlockedConversationScreen
 import com.example.ui.screens.BlockedScreen
 import com.example.ui.screens.ConversationScreen
 import com.example.ui.theme.AppThemeMode
 import com.example.ui.theme.SmartSmsTheme
 import com.example.ui.viewmodel.BlockedFilterTab
+import com.example.ui.viewmodel.BlockedThreadSummary
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -190,9 +192,24 @@ class ConversationAndSearchUiTest {
     }
 
     @Test
-    fun `blocked screen view dialog exposes selectable spam message text`() {
-        val spamMsg = sampleMessage(id = 77L, body = "کد تبلیغاتی تست برای انتخاب متن", isOutgoing = false)
-            .copy(isBlocked = true)
+    fun `blocked screen groups same-sender spam into one thread and unified chat renders all messages`() {
+        val threadKey = "09120001122"
+        val spam1 = sampleMessage(id = 77L, body = "پیام اسپم اول برای انتخاب متن", isOutgoing = false)
+            .copy(isBlocked = true, threadKey = threadKey, senderRaw = "+989120001122")
+        val spam2 = sampleMessage(id = 78L, body = "پیام اسپم دوم از همان فرستنده", isOutgoing = false)
+            .copy(isBlocked = true, threadKey = threadKey, senderRaw = "+989120001122")
+        val groupedThread = BlockedThreadSummary(
+            threadKey = threadKey,
+            senderDisplay = "+989120001122",
+            senderRaw = "+989120001122",
+            senderType = SenderType.PHONE_NUMBER,
+            lastBody = spam2.body,
+            lastTimestamp = spam2.timestamp,
+            messageCount = 2,
+            lastBlockSource = null,
+            maxSmartScore = 0
+        )
+        var openedKey: String? = null
 
         composeRule.setContent {
             SmartSmsTheme(themeMode = AppThemeMode.DARK) {
@@ -200,29 +217,47 @@ class ConversationAndSearchUiTest {
                     LocalLayoutDirection provides LayoutDirection.Rtl,
                     LocalStrings provides PersianStrings
                 ) {
-                    BlockedScreen(
-                        blockedMessages = listOf(spamMsg),
-                        searchQuery = "",
-                        activeFilter = BlockedFilterTab.ALL,
-                        selectedIds = emptySet(),
-                        onSearchChange = {},
-                        onFilterChange = {},
-                        onToggleSelect = {},
-                        onSelectAll = {},
-                        onClearSelection = {},
-                        onRestoreMessage = { _, _ -> },
-                        onDeleteSingle = {},
-                        onDeleteSelected = {}
-                    )
+                    if (openedKey == null) {
+                        BlockedScreen(
+                            blockedThreads = listOf(groupedThread),
+                            searchQuery = "",
+                            activeFilter = BlockedFilterTab.ALL,
+                            selectedThreadKeys = emptySet(),
+                            onSearchChange = {},
+                            onFilterChange = {},
+                            onOpenThread = { openedKey = it },
+                            onToggleSelect = {},
+                            onSelectAll = {},
+                            onClearSelection = {},
+                            onRestoreThread = { _, _, _ -> },
+                            onDeleteThread = {},
+                            onDeleteSelected = {}
+                        )
+                    } else {
+                        BlockedConversationScreen(
+                            threadKey = threadKey,
+                            messages = listOf(spam1, spam2),
+                            resolvedContact = null,
+                            activeSims = emptyList(),
+                            onBack = {},
+                            onRestoreThread = { _, _ -> },
+                            onDeleteThread = {},
+                            onRestoreSingleMessage = { _, _ -> },
+                            onDeleteSingleMessage = {},
+                            onShowMessage = {}
+                        )
+                    }
                 }
             }
         }
 
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("blocked_card_body_77").assertIsDisplayed()
-        composeRule.onNodeWithTag("view_blocked_btn_77").performClick()
+        composeRule.onNodeWithTag("blocked_thread_card_$threadKey").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocked_thread_count_$threadKey").assertIsDisplayed()
+        composeRule.onNodeWithTag("view_blocked_thread_btn_$threadKey").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("blocked_view_body_77").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocked_chat_body_77").assertIsDisplayed()
+        composeRule.onNodeWithTag("blocked_chat_body_78").assertIsDisplayed()
         composeRule.onRoot().assertIsDisplayed()
     }
 }

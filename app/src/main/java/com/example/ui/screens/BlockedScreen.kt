@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -54,56 +51,43 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.R
-import com.example.data.local.MessageEntity
-import com.example.domain.model.SenderClassifier
 import com.example.ui.components.AppIcons
-import com.example.ui.components.BlockSourceBadge
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.PersianFormatters
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.StickerIconBadge
-import com.example.ui.components.UriBitmapImage
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalStrings
-import com.example.ui.theme.AmberGold
 import com.example.ui.theme.ElectricIndigo
-import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.RoseCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.ui.theme.SkyBlue
 import com.example.ui.viewmodel.BlockedFilterTab
+import com.example.ui.viewmodel.BlockedThreadSummary
 
 @Composable
 fun BlockedScreen(
-    blockedMessages: List<MessageEntity>,
+    blockedThreads: List<BlockedThreadSummary>,
     searchQuery: String,
     activeFilter: BlockedFilterTab,
-    selectedIds: Set<Long>,
+    selectedThreadKeys: Set<String>,
     onSearchChange: (String) -> Unit,
     onFilterChange: (BlockedFilterTab) -> Unit,
-    onToggleSelect: (Long) -> Unit,
-    onSelectAll: (List<Long>) -> Unit,
+    onOpenThread: (String) -> Unit,
+    onToggleSelect: (String) -> Unit,
+    onSelectAll: (List<String>) -> Unit,
     onClearSelection: () -> Unit,
-    onRestoreMessage: (messageId: Long, alsoWhitelist: Boolean) -> Unit,
-    onDeleteSingle: (Long) -> Unit,
+    onRestoreThread: (threadKey: String, alsoWhitelist: Boolean, senderRaw: String) -> Unit,
+    onDeleteThread: (String) -> Unit,
     onDeleteSelected: () -> Unit,
-    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val strings = LocalStrings.current
-    val clipboard = LocalClipboardManager.current
-    val context = LocalContext.current
-    var inspectedMessage by remember { mutableStateOf<MessageEntity?>(null) }
-    var pendingDeleteSingleId by remember { mutableStateOf<Long?>(null) }
+    var pendingDeleteThreadKey by remember { mutableStateOf<String?>(null) }
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
     Box(
@@ -115,7 +99,7 @@ fun BlockedScreen(
                 .widthIn(max = 640.dp)
                 .fillMaxSize()
         ) {
-            AnimatedVisibility(visible = selectedIds.isNotEmpty()) {
+            AnimatedVisibility(visible = selectedThreadKeys.isNotEmpty()) {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     modifier = Modifier
@@ -136,14 +120,14 @@ fun BlockedScreen(
                             }
                             Text(
                                 text = PersianFormatters.formatDigits(
-                                    strings.selectedCountLabel(selectedIds.size),
+                                    strings.selectedCountLabel(selectedThreadKeys.size),
                                     strings.language
                                 ),
                                 style = MaterialTheme.typography.titleSmall
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            IconButton(onClick = { onSelectAll(blockedMessages.map { it.id }) }) {
+                            IconButton(onClick = { onSelectAll(blockedThreads.map { it.threadKey }) }) {
                                 Icon(Icons.Default.Check, contentDescription = strings.selectAll)
                             }
                             Button(
@@ -207,7 +191,7 @@ fun BlockedScreen(
                 }
             }
 
-            if (blockedMessages.isEmpty()) {
+            if (blockedThreads.isEmpty()) {
                 EmptyStateBanner(
                     title = strings.emptyBlockedTitle,
                     subtitle = strings.emptyBlockedSubtitle
@@ -218,23 +202,27 @@ fun BlockedScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(blockedMessages, key = { it.id }) { msg ->
-                        BlockedMessageCard(
-                            message = msg,
-                            isSelected = msg.id in selectedIds,
-                            selectionMode = selectedIds.isNotEmpty(),
+                    items(blockedThreads, key = { it.threadKey }) { thread ->
+                        BlockedThreadCard(
+                            thread = thread,
+                            isSelected = thread.threadKey in selectedThreadKeys,
+                            selectionMode = selectedThreadKeys.isNotEmpty(),
                             onTap = {
-                                if (selectedIds.isNotEmpty()) {
-                                    onToggleSelect(msg.id)
+                                if (selectedThreadKeys.isNotEmpty()) {
+                                    onToggleSelect(thread.threadKey)
                                 } else {
-                                    inspectedMessage = msg
+                                    onOpenThread(thread.threadKey)
                                 }
                             },
-                            onView = { inspectedMessage = msg },
-                            onLongPress = { onToggleSelect(msg.id) },
-                            onRestore = { onRestoreMessage(msg.id, false) },
-                            onRestoreAndWhitelist = { onRestoreMessage(msg.id, true) },
-                            onRequestDelete = { pendingDeleteSingleId = msg.id }
+                            onViewChat = { onOpenThread(thread.threadKey) },
+                            onLongPress = { onToggleSelect(thread.threadKey) },
+                            onRestore = {
+                                onRestoreThread(thread.threadKey, false, thread.senderRaw)
+                            },
+                            onRestoreAndWhitelist = {
+                                onRestoreThread(thread.threadKey, true, thread.senderRaw)
+                            },
+                            onRequestDelete = { pendingDeleteThreadKey = thread.threadKey }
                         )
                     }
                 }
@@ -242,169 +230,9 @@ fun BlockedScreen(
         }
     }
 
-    inspectedMessage?.let { msg ->
-        var showExplanation by remember(msg.id) { mutableStateOf(false) }
-
+    pendingDeleteThreadKey?.let { key ->
         AlertDialog(
-            onDismissRequest = { inspectedMessage = null },
-            title = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    SenderAvatar(
-                        senderDisplay = SenderClassifier.displaySender(msg.senderRaw),
-                        senderType = msg.senderType
-                    )
-                    Column {
-                        Text(
-                            text = SenderClassifier.displaySender(msg.senderRaw),
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        val typeLabel = if (strings.language == AppLanguage.EN) msg.senderType.name else msg.senderType.labelFa
-                        Text(
-                            text = "$typeLabel • ${PersianFormatters.formatFullDateTime(msg.timestamp, strings.language)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    msg.attachmentUri?.let { uri ->
-                        UriBitmapImage(
-                            uriString = uri,
-                            contentDescription = context.getString(R.string.cd_mms_attachment),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                        )
-                    }
-
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = msg.body,
-                                style = MaterialTheme.typography.bodyLarge,
-                                modifier = Modifier
-                                    .padding(12.dp)
-                                    .testTag("blocked_view_body_${msg.id}")
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                clipboard.setText(AnnotatedString(msg.body))
-                                onShowMessage(strings.msgCopiedText)
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("blocked_view_copy_btn")
-                        ) {
-                            Icon(AppIcons.Copy, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.bubbleActionCopy, style = MaterialTheme.typography.labelMedium)
-                        }
-
-                        TextButton(
-                            onClick = { showExplanation = !showExplanation },
-                            modifier = Modifier.testTag("blocked_request_explanation_btn")
-                        ) {
-                            Icon(Icons.Default.Info, contentDescription = null, tint = AmberGold, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = if (showExplanation) strings.hideExplanationBtn else strings.requestExplanationBtn,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                    }
-
-                    AnimatedVisibility(visible = showExplanation) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("blocked_explanation_panel")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    BlockSourceBadge(msg.blockSource)
-                                    Text(
-                                        text = PersianFormatters.formatDigits(
-                                            strings.scoreLabel(msg.smartScore),
-                                            strings.language
-                                        ),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily)
-                                    )
-                                }
-                                Text(
-                                    text = msg.blockReason?.takeIf { it.isNotBlank() } ?: strings.noExplanationAvailable,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onRestoreMessage(msg.id, true)
-                        inspectedMessage = null
-                    },
-                    modifier = Modifier.testTag("dialog_restore_whitelist_btn")
-                ) {
-                    Icon(AppIcons.Shield, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(strings.restoreAndAllow)
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(
-                        onClick = {
-                            onRestoreMessage(msg.id, false)
-                            inspectedMessage = null
-                        }
-                    ) {
-                        Text(strings.onlyRestore)
-                    }
-                    TextButton(onClick = { inspectedMessage = null }) {
-                        Text(strings.close)
-                    }
-                }
-            }
-        )
-    }
-
-    pendingDeleteSingleId?.let { id ->
-        AlertDialog(
-            onDismissRequest = { pendingDeleteSingleId = null },
+            onDismissRequest = { pendingDeleteThreadKey = null },
             icon = {
                 StickerIconBadge(
                     icon = Icons.Default.Delete,
@@ -413,13 +241,13 @@ fun BlockedScreen(
                     iconSize = 24.dp
                 )
             },
-            title = { Text(strings.confirmDeleteSingleTitle) },
-            text = { Text(strings.confirmDeleteSingleBody) },
+            title = { Text(strings.confirmDeleteBlockedThreadTitle) },
+            text = { Text(strings.confirmDeleteBlockedThreadBody) },
             confirmButton = {
                 Button(
                     onClick = {
-                        onDeleteSingle(id)
-                        pendingDeleteSingleId = null
+                        onDeleteThread(key)
+                        pendingDeleteThreadKey = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RoseCrimson)
                 ) {
@@ -427,7 +255,7 @@ fun BlockedScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteSingleId = null }) {
+                TextButton(onClick = { pendingDeleteThreadKey = null }) {
                     Text(strings.cancel)
                 }
             }
@@ -448,12 +276,12 @@ fun BlockedScreen(
             title = {
                 Text(
                     PersianFormatters.formatDigits(
-                        strings.confirmDeleteBatchTitle(selectedIds.size),
+                        strings.confirmDeleteBlockedThreadsTitle(selectedThreadKeys.size),
                         strings.language
                     )
                 )
             },
-            text = { Text(strings.confirmDeleteBatchBody) },
+            text = { Text(strings.confirmDeleteBlockedThreadsBody) },
             confirmButton = {
                 Button(
                     onClick = {
@@ -476,20 +304,19 @@ fun BlockedScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BlockedMessageCard(
-    message: MessageEntity,
+private fun BlockedThreadCard(
+    thread: BlockedThreadSummary,
     isSelected: Boolean,
     selectionMode: Boolean,
     onTap: () -> Unit,
-    onView: () -> Unit,
+    onViewChat: () -> Unit,
     onLongPress: () -> Unit,
     onRestore: () -> Unit,
     onRestoreAndWhitelist: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     val strings = LocalStrings.current
-    val senderDisplay = SenderClassifier.displaySender(message.senderRaw)
-    val typeLabel = if (strings.language == AppLanguage.EN) message.senderType.name else message.senderType.labelFa
+    val typeLabel = if (strings.language == AppLanguage.EN) thread.senderType.name else thread.senderType.labelFa
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -497,7 +324,7 @@ private fun BlockedMessageCard(
                 onClick = onTap,
                 onLongClick = onLongPress
             )
-            .testTag("blocked_card_${message.id}"),
+            .testTag("blocked_thread_card_${thread.threadKey}"),
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
                 MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
@@ -539,28 +366,52 @@ private fun BlockedMessageCard(
                         )
                     } else {
                         SenderAvatar(
-                            senderDisplay = senderDisplay,
-                            senderType = message.senderType,
+                            senderDisplay = thread.displayTitle,
+                            senderType = thread.senderType,
+                            photoUri = thread.contactPhotoUri,
                             modifier = Modifier.size(40.dp)
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = thread.displayTitle,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (thread.messageCount > 1) {
+                                Surface(
+                                    color = RoseCrimson.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.testTag("blocked_thread_count_${thread.threadKey}")
+                                ) {
+                                    Text(
+                                        text = PersianFormatters.formatDigits(
+                                            strings.blockedMessagesCount(thread.messageCount),
+                                            strings.language
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = RoseCrimson,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
-                            text = senderDisplay,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "$typeLabel • ${PersianFormatters.formatRelativeOrTime(message.timestamp, strings.language)}",
+                            text = "$typeLabel • ${PersianFormatters.formatRelativeOrTime(thread.lastTimestamp, strings.language)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
                 TextButton(
-                    onClick = onView,
-                    modifier = Modifier.testTag("view_blocked_btn_${message.id}")
+                    onClick = onViewChat,
+                    modifier = Modifier.testTag("view_blocked_thread_btn_${thread.threadKey}")
                 ) {
                     Icon(Icons.Default.Info, contentDescription = null, tint = SkyBlue, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
@@ -570,19 +421,19 @@ private fun BlockedMessageCard(
 
             if (selectionMode) {
                 Text(
-                    text = message.body,
+                    text = thread.lastBody,
                     style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 3,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             } else {
                 SelectionContainer {
                     Text(
-                        text = message.body,
+                        text = thread.lastBody,
                         style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 3,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("blocked_card_body_${message.id}")
+                        modifier = Modifier.testTag("blocked_thread_body_${thread.threadKey}")
                     )
                 }
             }
@@ -594,7 +445,7 @@ private fun BlockedMessageCard(
             ) {
                 OutlinedButton(
                     onClick = onRestore,
-                    modifier = Modifier.testTag("restore_btn_${message.id}"),
+                    modifier = Modifier.testTag("restore_thread_btn_${thread.threadKey}"),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Icon(AppIcons.Restore, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(16.dp))
@@ -602,10 +453,10 @@ private fun BlockedMessageCard(
                     Text(strings.restore, style = MaterialTheme.typography.labelMedium)
                 }
 
-                if (message.senderRaw.isNotBlank()) {
+                if (thread.senderRaw.isNotBlank()) {
                     OutlinedButton(
                         onClick = onRestoreAndWhitelist,
-                        modifier = Modifier.testTag("whitelist_btn_${message.id}"),
+                        modifier = Modifier.testTag("whitelist_thread_btn_${thread.threadKey}"),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = ElectricIndigo, modifier = Modifier.size(16.dp))
@@ -618,7 +469,7 @@ private fun BlockedMessageCard(
 
                 IconButton(
                     onClick = onRequestDelete,
-                    modifier = Modifier.testTag("delete_blocked_btn_${message.id}")
+                    modifier = Modifier.testTag("delete_blocked_thread_btn_${thread.threadKey}")
                 ) {
                     StickerIconBadge(
                         icon = Icons.Default.Delete,

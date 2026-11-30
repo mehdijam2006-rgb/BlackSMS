@@ -1,6 +1,5 @@
 package com.example.sms
 
-import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -87,10 +86,20 @@ class SmsNotificationActionReceiver : BroadcastReceiver() {
                     }
                 }
 
-                if (notificationId >= 0) {
-                    val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-                    manager?.cancel(notificationId)
+                val threadMessageIds = if (threadKey.isNotBlank()) {
+                    repo.getMessageIdsForThread(threadKey)
+                } else {
+                    emptyList()
                 }
+                val idsToCancel = buildList {
+                    addAll(threadMessageIds)
+                    if (notificationId > 0) add(notificationId)
+                }
+                SmsNotificationHelper.cancelThreadNotifications(
+                    context = appContext,
+                    threadKey = threadKey,
+                    messageIds = idsToCancel
+                )
             } finally {
                 pendingResult.finish()
             }

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
@@ -18,6 +19,7 @@ import com.example.sms.SmsNotificationActionReceiver
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.PersianStrings
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Ensures blocked messages NEVER trigger any notification on the phone,
@@ -36,6 +38,8 @@ object SmsNotificationHelper {
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val KEY_TEXT_REPLY = "key_text_reply"
 
+    private val postedIdsByThread = ConcurrentHashMap<String, MutableSet<Int>>()
+
     fun buildAllowedNotification(
         context: Context,
         senderDisplay: String,
@@ -52,6 +56,7 @@ object SmsNotificationHelper {
         val openIntent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN_THREAD
             putExtra(EXTRA_THREAD_KEY, threadKey)
+            putExtra(EXTRA_NOTIFICATION_ID, safeNotifId)
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -117,6 +122,11 @@ object SmsNotificationHelper {
             .setAllowGeneratedReplies(true)
             .build()
 
+        val notifExtras = Bundle().apply {
+            putString(EXTRA_THREAD_KEY, threadKey)
+            putString(EXTRA_SENDER_RAW, senderRaw)
+        }
+
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(senderDisplay)
@@ -126,6 +136,7 @@ object SmsNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
+            .addExtras(notifExtras)
             .addAction(markReadAction)
             .addAction(replyAction)
             .build()
@@ -174,7 +185,52 @@ object SmsNotificationHelper {
             threadKey = threadKey,
             language = language
         )
+        postedIdsByThread.getOrPut(threadKey) { ConcurrentHashMap.newKeySet() }.add(safeNotifId)
         manager.notify(safeNotifId, notification)
+    }
+
+    /**
+     * Cancels all notifications belonging to [threadKey] (and any matching [messageIds]),
+     * both from active system notifications and tracked IDs, so opening a conversation
+     * inside the app or via notification clears every unread alert for that thread.
+     */
+    fun cancelThreadNotifications(
+        context: Context,
+        threadKey: String,
+        messageIds: Collection<Int> = emptyList()
+    ) {
+        if (threadKey.isBlank() && messageIds.isEmpty()) return
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            ?: return
+
+        val knownIds = LinkedHashSet<Int>()
+        messageIds.filterTo(knownIds) { it > 0 }
+        if (threadKey.isNotBlank()) {
+            postedIdsByThread.remove(threadKey)?.let { knownIds.addAll(it) }
+            val fallbackId = threadKey.hashCode() and 0x7FFFFFFF
+            if (fallbackId > 0) knownIds.add(fallbackId)
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                manager.activeNotifications?.forEach { sbn ->
+                    val extraThread = sbn.notification?.extras?.getString(EXTRA_THREAD_KEY)
+                    if ((threadKey.isNotBlank() && extraThread == threadKey) || sbn.id in knownIds) {
+                        manager.cancel(sbn.tag, sbn.id)
+                    }
+                }
+            }
+        }
+
+        knownIds.forEach { id ->
+            manager.cancel(id)
+        }
+    }
+
+    fun cancelAllNotifications(context: Context) {
+        postedIdsByThread.clear()
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        manager?.cancelAll()
     }
 
     /**
@@ -182,7 +238,18 @@ object SmsNotificationHelper {
      * and guarantees zero alerts, sounds, or banners are posted.
      */
     fun suppressBlockedNotification(context: Context, messageId: Int) {
+        if (messageId <= 0) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        manager?.cancel(messageId)
+            ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                manager.activeNotifications?.forEach { sbn ->
+                    if (sbn.id == messageId) {
+                        manager.cancel(sbn.tag, sbn.id)
+                    }
+                }
+            }
+        }
+        manager.cancel(messageId)
     }
 }

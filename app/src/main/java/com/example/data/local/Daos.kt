@@ -19,6 +19,9 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE threadKey = :threadKey AND isBlocked = 0 ORDER BY timestamp ASC, id ASC")
     fun observeThreadMessages(threadKey: String): Flow<List<MessageEntity>>
 
+    @Query("SELECT * FROM messages WHERE threadKey = :threadKey AND isBlocked = 1 ORDER BY timestamp ASC, id ASC")
+    fun observeBlockedThreadMessages(threadKey: String): Flow<List<MessageEntity>>
+
     @Query("SELECT COUNT(*) FROM messages WHERE isBlocked = 0 AND isRead = 0 AND isOutgoing = 0")
     fun observeUnreadInboxCount(): Flow<Int>
 
@@ -66,6 +69,9 @@ interface MessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: MessageEntity): Long
 
+    @Query("SELECT id FROM messages WHERE threadKey = :threadKey")
+    suspend fun getMessageIdsForThread(threadKey: String): List<Long>
+
     @Query("UPDATE messages SET isRead = 1 WHERE threadKey = :threadKey AND isBlocked = 0")
     suspend fun markThreadRead(threadKey: String)
 
@@ -95,6 +101,9 @@ interface MessageDao {
 
     @Query("DELETE FROM messages WHERE id IN (:ids) AND isBlocked = 1")
     suspend fun deleteBlockedMessagesByIds(ids: List<Long>)
+
+    @Query("DELETE FROM messages WHERE threadKey = :threadKey AND isBlocked = 1")
+    suspend fun deleteBlockedThread(threadKey: String)
 
     @Query("DELETE FROM messages WHERE id = :messageId")
     suspend fun deleteSingleMessage(messageId: Long)

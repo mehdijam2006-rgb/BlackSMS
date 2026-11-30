@@ -52,6 +52,12 @@ class MainActivity : ComponentActivity() {
         if (!notifThreadKey.isNullOrBlank() &&
             (intent.action == SmsNotificationHelper.ACTION_OPEN_THREAD || intent.hasExtra(SmsNotificationHelper.EXTRA_THREAD_KEY))
         ) {
+            val notifId = intent.getIntExtra(SmsNotificationHelper.EXTRA_NOTIFICATION_ID, -1)
+            SmsNotificationHelper.cancelThreadNotifications(
+                context = this,
+                threadKey = notifThreadKey,
+                messageIds = if (notifId > 0) listOf(notifId) else emptyList()
+            )
             openThreadKeyState = notifThreadKey
             return
         }

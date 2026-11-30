@@ -80,10 +80,12 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.i18n.PersianStrings
+import com.example.ui.navigation.BlockedConversationRoute
 import com.example.ui.navigation.BlockedRoute
 import com.example.ui.navigation.ConversationRoute
 import com.example.ui.navigation.InboxRoute
 import com.example.ui.navigation.SettingsRoute
+import com.example.ui.screens.BlockedConversationScreen
 import com.example.ui.screens.BlockedScreen
 import com.example.ui.screens.ConversationScreen
 import com.example.ui.screens.InboxScreen
@@ -127,10 +129,10 @@ fun SmartSmsApp(
     val selectedThreadKeys by viewModel.selectedThreadKeys.collectAsStateWithLifecycle()
     val inboxSearch by viewModel.inboxSearch.collectAsStateWithLifecycle()
     val inboxFilter by viewModel.inboxFilter.collectAsStateWithLifecycle()
-    val blockedMessages by viewModel.filteredBlockedMessages.collectAsStateWithLifecycle()
+    val blockedThreads by viewModel.filteredBlockedThreads.collectAsStateWithLifecycle()
     val blockedSearch by viewModel.blockedSearch.collectAsStateWithLifecycle()
     val blockedFilter by viewModel.blockedFilter.collectAsStateWithLifecycle()
-    val selectedBlockedIds by viewModel.selectedBlockedIds.collectAsStateWithLifecycle()
+    val selectedBlockedThreadKeys by viewModel.selectedBlockedThreadKeys.collectAsStateWithLifecycle()
     val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsStateWithLifecycle()
     val hasContactsPermission by viewModel.hasContactsPermission.collectAsStateWithLifecycle()
     val isDefaultSmsApp by viewModel.isDefaultSmsApp.collectAsStateWithLifecycle()
@@ -214,6 +216,7 @@ fun SmartSmsApp(
 
     LaunchedEffect(initialThreadKey) {
         if (!initialThreadKey.isNullOrBlank()) {
+            viewModel.markThreadRead(initialThreadKey)
             navController.navigate(ConversationRoute(initialThreadKey)) {
                 launchSingleTop = true
             }
@@ -237,7 +240,8 @@ fun SmartSmsApp(
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = backStackEntry?.destination
-    val isConversationScreen = currentDest?.hasRoute(ConversationRoute::class) == true
+    val isConversationScreen = currentDest?.hasRoute(ConversationRoute::class) == true ||
+        currentDest?.hasRoute(BlockedConversationRoute::class) == true
     val isInboxScreen = currentDest?.hasRoute(InboxRoute::class) == true || currentDest == null
     val isBlockedScreen = currentDest?.hasRoute(BlockedRoute::class) == true
 
@@ -546,21 +550,21 @@ fun SmartSmsApp(
 
                             composable<BlockedRoute> {
                                 BlockedScreen(
-                                    blockedMessages = blockedMessages,
+                                    blockedThreads = blockedThreads,
                                     searchQuery = blockedSearch,
                                     activeFilter = blockedFilter,
-                                    selectedIds = selectedBlockedIds,
+                                    selectedThreadKeys = selectedBlockedThreadKeys,
                                     onSearchChange = viewModel::setBlockedSearch,
                                     onFilterChange = viewModel::setBlockedFilter,
-                                    onToggleSelect = viewModel::toggleBlockedSelection,
-                                    onSelectAll = viewModel::selectAllBlocked,
-                                    onClearSelection = viewModel::clearBlockedSelection,
-                                    onRestoreMessage = viewModel::restoreBlockedMessage,
-                                    onDeleteSingle = viewModel::deleteSingleBlockedMessage,
-                                    onDeleteSelected = viewModel::deleteSelectedBlockedMessages,
-                                    onShowMessage = { msg ->
-                                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
-                                    }
+                                    onOpenThread = { threadKey ->
+                                        navController.navigate(BlockedConversationRoute(threadKey))
+                                    },
+                                    onToggleSelect = viewModel::toggleBlockedThreadSelection,
+                                    onSelectAll = viewModel::selectAllBlockedThreads,
+                                    onClearSelection = viewModel::clearBlockedThreadSelection,
+                                    onRestoreThread = viewModel::restoreBlockedThread,
+                                    onDeleteThread = viewModel::deleteBlockedThread,
+                                    onDeleteSelected = viewModel::deleteSelectedBlockedThreads
                                 )
                             }
 
@@ -623,6 +627,35 @@ fun SmartSmsApp(
                                         composeBody = textToForward
                                         showComposeSheet = true
                                     },
+                                    onShowMessage = { msg ->
+                                        coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
+                                    }
+                                )
+                            }
+
+                            composable<BlockedConversationRoute> { entry ->
+                                val route = entry.toRoute<BlockedConversationRoute>()
+                                val blockedThreadMessages by viewModel.observeBlockedThreadMessages(route.threadKey)
+                                    .collectAsStateWithLifecycle(initialValue = emptyList())
+                                val firstSender = blockedThreadMessages.firstOrNull()?.senderRaw ?: route.threadKey
+                                val resolvedContact = remember(firstSender, contactLookup) {
+                                    viewModel.resolveContactForSender(firstSender)
+                                }
+                                BlockedConversationScreen(
+                                    threadKey = route.threadKey,
+                                    messages = blockedThreadMessages,
+                                    resolvedContact = resolvedContact,
+                                    activeSims = activeSims,
+                                    onBack = { navController.popBackStack() },
+                                    onRestoreThread = { alsoWhitelist, senderRaw ->
+                                        viewModel.restoreBlockedThread(route.threadKey, alsoWhitelist, senderRaw)
+                                        navController.popBackStack()
+                                    },
+                                    onDeleteThread = {
+                                        viewModel.deleteBlockedThread(route.threadKey)
+                                    },
+                                    onRestoreSingleMessage = viewModel::restoreBlockedMessage,
+                                    onDeleteSingleMessage = viewModel::deleteSingleBlockedMessage,
                                     onShowMessage = { msg ->
                                         coroutineScope.launch { snackbarHostState.showSnackbar(msg) }
                                     }

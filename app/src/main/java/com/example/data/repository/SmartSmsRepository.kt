@@ -84,6 +84,9 @@ class SmartSmsRepository(
     fun observeThreadMessages(threadKey: String): Flow<List<MessageEntity>> =
         messageDao.observeThreadMessages(threadKey)
 
+    fun observeBlockedThreadMessages(threadKey: String): Flow<List<MessageEntity>> =
+        messageDao.observeBlockedThreadMessages(threadKey)
+
     /**
      * Initializes default filter switches and starter blocked phrases once — NO demo/sample messages are seeded.
      */
@@ -390,6 +393,13 @@ class SmartSmsRepository(
         }
     }
 
+    suspend fun restoreBlockedThread(threadKey: String, alsoWhitelistSender: Boolean, senderRaw: String) {
+        messageDao.restoreAllFromThread(threadKey)
+        if (alsoWhitelistSender && senderRaw.isNotBlank()) {
+            addSenderToWhitelist(senderRaw)
+        }
+    }
+
     suspend fun addSenderToWhitelist(senderRaw: String) {
         val trimmed = senderRaw.trim()
         if (trimmed.isEmpty()) return
@@ -503,7 +513,18 @@ class SmartSmsRepository(
         }
     }
 
+    suspend fun deleteBlockedThread(threadKey: String) {
+        messageDao.deleteBlockedThread(threadKey)
+    }
+
+    suspend fun deleteBlockedThreads(threadKeys: List<String>) {
+        threadKeys.forEach { messageDao.deleteBlockedThread(it) }
+    }
+
     suspend fun deleteSingleMessage(messageId: Long) = messageDao.deleteSingleMessage(messageId)
+    suspend fun getMessageIdsForThread(threadKey: String): List<Int> =
+        messageDao.getMessageIdsForThread(threadKey).map { it.toInt() }
+
     suspend fun markThreadRead(threadKey: String) = messageDao.markThreadRead(threadKey)
     suspend fun markAllInboxRead() = messageDao.markAllInboxRead()
     suspend fun setThreadReadState(threadKey: String, isRead: Boolean) = messageDao.setThreadReadState(threadKey, isRead)

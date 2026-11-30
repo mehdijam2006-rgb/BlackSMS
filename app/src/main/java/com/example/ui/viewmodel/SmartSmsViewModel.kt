@@ -33,6 +33,7 @@ import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.PersianStrings
 import com.example.ui.theme.AppThemeMode
+import com.example.util.SmsNotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -57,6 +58,25 @@ data class SearchMessageMatch(
     val isArchived: Boolean,
     val matchRanges: List<IntRange>
 )
+
+data class BlockedThreadSummary(
+    val threadKey: String,
+    val senderDisplay: String,
+    val senderRaw: String,
+    val senderType: SenderType,
+    val contactName: String? = null,
+    val contactPhotoUri: String? = null,
+    val lastBody: String,
+    val lastTimestamp: Long,
+    val messageCount: Int,
+    val lastBlockSource: BlockSource?,
+    val maxSmartScore: Int,
+    val lastSimSlot: Int = 1,
+    val hasMms: Boolean = false
+) {
+    val displayTitle: String
+        get() = contactName?.takeIf { it.isNotBlank() } ?: senderDisplay
+}
 
 class SmartSmsViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -87,6 +107,9 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     private val _selectedBlockedIds = MutableStateFlow<Set<Long>>(emptySet())
     val selectedBlockedIds: StateFlow<Set<Long>> = _selectedBlockedIds.asStateFlow()
+
+    private val _selectedBlockedThreadKeys = MutableStateFlow<Set<String>>(emptySet())
+    val selectedBlockedThreadKeys: StateFlow<Set<String>> = _selectedBlockedThreadKeys.asStateFlow()
 
     private val _hasSmsPermissions = MutableStateFlow(DefaultSmsHelper.hasAllSmsPermissions(appContext))
     val hasSmsPermissions: StateFlow<Boolean> = _hasSmsPermissions.asStateFlow()
@@ -230,23 +253,21 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         _blockedSearch,
         _blockedFilter
     ) { messages, query, tab ->
-        val normalizedQuery = PersianTextNormalizer.normalizePersian(query)
-        messages.filter { msg ->
-            val tabMatch = when (tab) {
-                BlockedFilterTab.ALL -> true
-                BlockedFilterTab.SMART -> msg.blockSource == BlockSource.SMART_ENGINE
-                BlockedFilterTab.MANUAL -> msg.blockSource == BlockSource.MANUAL_RULE || msg.blockSource == BlockSource.BLACKLIST
-                BlockedFilterTab.ALPHANUMERIC -> msg.senderType == SenderType.ALPHANUMERIC || msg.senderType == SenderType.PRIVATE_OR_INVALID
-            }
-            val queryMatch = if (normalizedQuery.isEmpty()) {
-                true
-            } else {
-                PersianTextNormalizer.normalizePersian(msg.senderRaw).contains(normalizedQuery) ||
-                    PersianTextNormalizer.normalizePersian(msg.body).contains(normalizedQuery) ||
-                    (msg.blockReason?.let { PersianTextNormalizer.normalizePersian(it).contains(normalizedQuery) } == true)
-            }
-            tabMatch && queryMatch
-        }
+        BlockedThreadGroupingHelper.filterMessages(messages, query, tab)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val filteredBlockedThreads: StateFlow<List<BlockedThreadSummary>> = combine(
+        repository.blockedMessages,
+        contactLookup,
+        _blockedSearch,
+        _blockedFilter
+    ) { messages, lookup, query, tab ->
+        BlockedThreadGroupingHelper.groupIntoThreads(
+            messages = messages,
+            contactLookup = lookup,
+            query = query,
+            tab = tab
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     init {
@@ -325,6 +346,9 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
     fun observeThreadMessages(threadKey: String): Flow<List<MessageEntity>> =
         repository.observeThreadMessages(threadKey)
 
+    fun observeBlockedThreadMessages(threadKey: String): Flow<List<MessageEntity>> =
+        repository.observeBlockedThreadMessages(threadKey)
+
     fun setInboxSearch(query: String) { _inboxSearch.value = query }
     fun setInboxFilter(tab: InboxFilterTab) { _inboxFilter.value = tab }
     fun setBlockedSearch(query: String) { _blockedSearch.value = query }
@@ -344,6 +368,19 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun selectAllBlocked(ids: List<Long>) { _selectedBlockedIds.value = ids.toSet() }
     fun clearBlockedSelection() { _selectedBlockedIds.value = emptySet() }
+
+    fun toggleBlockedThreadSelection(threadKey: String) {
+        val current = _selectedBlockedThreadKeys.value
+        _selectedBlockedThreadKeys.value = if (threadKey in current) current - threadKey else current + threadKey
+    }
+
+    fun selectAllBlockedThreads(keys: List<String>) {
+        _selectedBlockedThreadKeys.value = keys.toSet()
+    }
+
+    fun clearBlockedThreadSelection() {
+        _selectedBlockedThreadKeys.value = emptySet()
+    }
 
     fun sendSms(
         recipientRaw: String,
@@ -388,6 +425,8 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun markThreadRead(threadKey: String, senderRaw: String = "") {
         viewModelScope.launch {
+            val messageIds = repository.getMessageIdsForThread(threadKey)
+            SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
             repository.markThreadRead(threadKey)
             if (senderRaw.isNotBlank()) {
                 withContext(Dispatchers.IO) {
@@ -399,13 +438,20 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun markAllInboxRead() {
         viewModelScope.launch {
+            SmsNotificationHelper.cancelAllNotifications(appContext)
             repository.markAllInboxRead()
             _snackbarMessages.emit(strings().msgAllMarkedRead)
         }
     }
 
     fun setThreadReadState(threadKey: String, isRead: Boolean) {
-        viewModelScope.launch { repository.setThreadReadState(threadKey, isRead) }
+        viewModelScope.launch {
+            if (isRead) {
+                val messageIds = repository.getMessageIdsForThread(threadKey)
+                SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
+            }
+            repository.setThreadReadState(threadKey, isRead)
+        }
     }
 
     fun setThreadArchived(threadKey: String, archived: Boolean) {
@@ -424,6 +470,8 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteInboxThread(threadKey: String) {
         viewModelScope.launch {
+            val messageIds = repository.getMessageIdsForThread(threadKey)
+            SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
             repository.deleteInboxThread(threadKey)
             _snackbarMessages.emit(strings().msgThreadDeleted)
         }
@@ -431,6 +479,7 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteSingleMessage(messageId: Long) {
         viewModelScope.launch {
+            SmsNotificationHelper.suppressBlockedNotification(appContext, messageId.toInt())
             repository.deleteSingleMessage(messageId)
             _snackbarMessages.emit(strings().msgMessageDeleted)
         }
@@ -438,6 +487,7 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun blockSingleMessage(messageId: Long, alsoBlacklistSender: Boolean) {
         viewModelScope.launch {
+            SmsNotificationHelper.suppressBlockedNotification(appContext, messageId.toInt())
             repository.blockSingleMessage(messageId, alsoBlacklistSender)
             _snackbarMessages.emit(strings().msgMovedToSpam)
         }
@@ -457,7 +507,11 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         val keys = _selectedThreadKeys.value.toList()
         if (keys.isEmpty()) return
         viewModelScope.launch {
-            keys.forEach { repository.markThreadRead(it) }
+            keys.forEach { key ->
+                val messageIds = repository.getMessageIdsForThread(key)
+                SmsNotificationHelper.cancelThreadNotifications(appContext, key, messageIds)
+                repository.markThreadRead(key)
+            }
             _selectedThreadKeys.value = emptySet()
         }
     }
@@ -468,6 +522,8 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             val targets = threads.filter { it.threadKey in keys }
             targets.forEach { thread ->
+                val messageIds = repository.getMessageIdsForThread(thread.threadKey)
+                SmsNotificationHelper.cancelThreadNotifications(appContext, thread.threadKey, messageIds)
                 repository.addSenderToBlacklist(thread.senderRaw.ifBlank { thread.senderDisplay }, moveExistingToBlocked = true)
             }
             _selectedThreadKeys.value = emptySet()
@@ -479,7 +535,11 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         val keys = _selectedThreadKeys.value.toList()
         if (keys.isEmpty()) return
         viewModelScope.launch {
-            keys.forEach { repository.deleteInboxThread(it) }
+            keys.forEach { key ->
+                val messageIds = repository.getMessageIdsForThread(key)
+                SmsNotificationHelper.cancelThreadNotifications(appContext, key, messageIds)
+                repository.deleteInboxThread(key)
+            }
             _selectedThreadKeys.value = emptySet()
             _snackbarMessages.emit(strings().msgThreadDeleted)
         }
@@ -493,6 +553,17 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun restoreBlockedThread(threadKey: String, alsoWhitelistSender: Boolean, senderRaw: String) {
+        viewModelScope.launch {
+            repository.restoreBlockedThread(threadKey, alsoWhitelistSender, senderRaw)
+            _selectedBlockedThreadKeys.value -= threadKey
+            val s = strings()
+            _snackbarMessages.emit(
+                if (alsoWhitelistSender) s.msgBlockedThreadRestoredAndAllowed else s.msgBlockedThreadRestored
+            )
+        }
+    }
+
     fun whitelistSender(senderRaw: String) {
         viewModelScope.launch {
             repository.addSenderToWhitelist(senderRaw)
@@ -502,6 +573,9 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun blockSenderQuick(senderRaw: String) {
         viewModelScope.launch {
+            val threadKey = com.example.domain.model.SenderClassifier.extractThreadKey(senderRaw)
+            val messageIds = repository.getMessageIdsForThread(threadKey)
+            SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
             repository.addSenderToBlacklist(senderRaw, moveExistingToBlocked = true)
             _snackbarMessages.emit(strings().msgSenderBlockedAndMoved(senderRaw))
         }
@@ -548,6 +622,24 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
             repository.deleteBlockedMessages(listOf(id))
             _selectedBlockedIds.value -= id
             _snackbarMessages.emit(strings().msgBlockedDeletedOne)
+        }
+    }
+
+    fun deleteBlockedThread(threadKey: String) {
+        viewModelScope.launch {
+            repository.deleteBlockedThread(threadKey)
+            _selectedBlockedThreadKeys.value -= threadKey
+            _snackbarMessages.emit(strings().msgBlockedThreadDeleted)
+        }
+    }
+
+    fun deleteSelectedBlockedThreads() {
+        val keys = _selectedBlockedThreadKeys.value.toList()
+        if (keys.isEmpty()) return
+        viewModelScope.launch {
+            repository.deleteBlockedThreads(keys)
+            _selectedBlockedThreadKeys.value = emptySet()
+            _snackbarMessages.emit(strings().msgBlockedThreadDeleted)
         }
     }
 
@@ -677,5 +769,98 @@ object ThreadSearchHelper {
                     .thenByDescending { it.message.id }
             )
             .toList()
+    }
+}
+
+object BlockedThreadGroupingHelper {
+    fun filterMessages(
+        messages: List<MessageEntity>,
+        query: String,
+        tab: BlockedFilterTab
+    ): List<MessageEntity> {
+        val normalizedQuery = PersianTextNormalizer.normalizePersian(query)
+        return messages.filter { msg ->
+            val tabMatch = when (tab) {
+                BlockedFilterTab.ALL -> true
+                BlockedFilterTab.SMART -> msg.blockSource == BlockSource.SMART_ENGINE
+                BlockedFilterTab.MANUAL -> msg.blockSource == BlockSource.MANUAL_RULE || msg.blockSource == BlockSource.BLACKLIST
+                BlockedFilterTab.ALPHANUMERIC -> msg.senderType == SenderType.ALPHANUMERIC || msg.senderType == SenderType.PRIVATE_OR_INVALID
+            }
+            val queryMatch = if (normalizedQuery.isEmpty()) {
+                true
+            } else {
+                PersianTextNormalizer.normalizePersian(msg.senderRaw).contains(normalizedQuery) ||
+                    PersianTextNormalizer.normalizePersian(msg.body).contains(normalizedQuery) ||
+                    (msg.blockReason?.let { PersianTextNormalizer.normalizePersian(it).contains(normalizedQuery) } == true)
+            }
+            tabMatch && queryMatch
+        }
+    }
+
+    fun groupIntoThreads(
+        messages: List<MessageEntity>,
+        contactLookup: Map<String, ResolvedContact>,
+        query: String,
+        tab: BlockedFilterTab
+    ): List<BlockedThreadSummary> {
+        val normalizedQuery = PersianTextNormalizer.normalizePersian(query)
+        return messages
+            .filter { msg ->
+                when (tab) {
+                    BlockedFilterTab.ALL -> true
+                    BlockedFilterTab.SMART -> msg.blockSource == BlockSource.SMART_ENGINE
+                    BlockedFilterTab.MANUAL -> msg.blockSource == BlockSource.MANUAL_RULE || msg.blockSource == BlockSource.BLACKLIST
+                    BlockedFilterTab.ALPHANUMERIC -> msg.senderType == SenderType.ALPHANUMERIC || msg.senderType == SenderType.PRIVATE_OR_INVALID
+                }
+            }
+            .groupBy { it.threadKey }
+            .mapNotNull { (threadKey, threadMessages) ->
+                val sortedDesc = threadMessages.sortedWith(
+                    compareByDescending<MessageEntity> { it.timestamp }.thenByDescending { it.id }
+                )
+                val latest = sortedDesc.first()
+                val resolved = DeviceContactsManager.resolveSender(latest.senderRaw, contactLookup)
+                val senderDisplay = com.example.domain.model.SenderClassifier.displaySender(latest.senderRaw)
+
+                val matchesQuery = if (normalizedQuery.isEmpty()) {
+                    true
+                } else {
+                    (resolved?.name?.let { PersianTextNormalizer.normalizePersian(it).contains(normalizedQuery) } == true) ||
+                        PersianTextNormalizer.normalizePersian(latest.senderRaw).contains(normalizedQuery) ||
+                        PersianTextNormalizer.normalizePersian(senderDisplay).contains(normalizedQuery) ||
+                        threadMessages.any { m ->
+                            PersianTextNormalizer.normalizePersian(m.body).contains(normalizedQuery) ||
+                                (m.blockReason?.let { PersianTextNormalizer.normalizePersian(it).contains(normalizedQuery) } == true)
+                        }
+                }
+                if (!matchesQuery) return@mapNotNull null
+
+                val matchedSnippetMsg = if (normalizedQuery.isNotEmpty() &&
+                    !PersianTextNormalizer.normalizePersian(latest.body).contains(normalizedQuery)
+                ) {
+                    sortedDesc.firstOrNull { m ->
+                        PersianTextNormalizer.normalizePersian(m.body).contains(normalizedQuery)
+                    } ?: latest
+                } else {
+                    latest
+                }
+
+                BlockedThreadSummary(
+                    threadKey = threadKey,
+                    senderDisplay = senderDisplay,
+                    senderRaw = latest.senderRaw,
+                    senderType = latest.senderType,
+                    contactName = resolved?.name,
+                    contactPhotoUri = resolved?.photoUri,
+                    lastBody = matchedSnippetMsg.body.ifBlank { if (matchedSnippetMsg.isMms) "[MMS]" else "" },
+                    lastTimestamp = latest.timestamp,
+                    messageCount = threadMessages.size,
+                    lastBlockSource = latest.blockSource,
+                    maxSmartScore = threadMessages.maxOfOrNull { it.smartScore } ?: latest.smartScore,
+                    lastSimSlot = latest.simSlot,
+                    hasMms = threadMessages.any { it.isMms }
+                )
+            }
+            .sortedByDescending { it.lastTimestamp }
     }
 }

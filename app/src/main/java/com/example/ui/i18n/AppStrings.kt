@@ -165,7 +165,16 @@ data class AppStrings(
     val searchThreadsHeader: (Int) -> String,
     val searchMessagesHeader: (Int) -> String,
     val searchYouPrefix: String,
-    val messageActionsDesc: String
+    val messageActionsDesc: String,
+    val blockedMessagesCount: (Int) -> String,
+    val blockedChatSubtitle: (Int) -> String,
+    val confirmDeleteBlockedThreadTitle: String,
+    val confirmDeleteBlockedThreadBody: String,
+    val confirmDeleteBlockedThreadsTitle: (Int) -> String,
+    val confirmDeleteBlockedThreadsBody: String,
+    val msgBlockedThreadDeleted: String,
+    val msgBlockedThreadRestored: String,
+    val msgBlockedThreadRestoredAndAllowed: String
 )
 
 val PersianStrings = AppStrings(
@@ -322,7 +331,16 @@ val PersianStrings = AppStrings(
     searchThreadsHeader = { count -> "گفتگوها ($count)" },
     searchMessagesHeader = { count -> "پیام‌های یافت‌شده ($count)" },
     searchYouPrefix = "شما: ",
-    messageActionsDesc = "گزینه‌های پیام"
+    messageActionsDesc = "گزینه‌های پیام",
+    blockedMessagesCount = { count -> "$count پیام" },
+    blockedChatSubtitle = { count -> "اسپم و مسدودشده • $count پیام" },
+    confirmDeleteBlockedThreadTitle = "حذف کل پیام‌های اسپم این فرستنده؟",
+    confirmDeleteBlockedThreadBody = "تمام پیام‌های مسدودشده این فرستنده برای همیشه حذف خواهند شد.",
+    confirmDeleteBlockedThreadsTitle = { n -> "حذف پیام‌های اسپم $n فرستنده؟" },
+    confirmDeleteBlockedThreadsBody = "تمام پیام‌های مسدودشده فرستنده‌های انتخاب‌شده برای همیشه حذف خواهند شد.",
+    msgBlockedThreadDeleted = "گفتگوی اسپم حذف شد.",
+    msgBlockedThreadRestored = "همه پیام‌های این فرستنده به صندوق بازیابی شدند.",
+    msgBlockedThreadRestoredAndAllowed = "پیام‌ها بازیابی و فرستنده مجاز شد."
 )
 
 val EnglishStrings = AppStrings(
@@ -479,7 +497,16 @@ val EnglishStrings = AppStrings(
     searchThreadsHeader = { count -> "Conversations ($count)" },
     searchMessagesHeader = { count -> "Matching messages ($count)" },
     searchYouPrefix = "You: ",
-    messageActionsDesc = "Message options"
+    messageActionsDesc = "Message options",
+    blockedMessagesCount = { count -> "$count msgs" },
+    blockedChatSubtitle = { count -> "Spam & Blocked • $count messages" },
+    confirmDeleteBlockedThreadTitle = "Delete all spam from this sender?",
+    confirmDeleteBlockedThreadBody = "All blocked messages from this sender will be permanently deleted.",
+    confirmDeleteBlockedThreadsTitle = { n -> "Delete spam from $n senders?" },
+    confirmDeleteBlockedThreadsBody = "All blocked messages from the selected senders will be permanently deleted.",
+    msgBlockedThreadDeleted = "Spam conversation deleted.",
+    msgBlockedThreadRestored = "All messages from this sender moved to Messages.",
+    msgBlockedThreadRestoredAndAllowed = "Messages restored and sender allowed."
 )
 
 val LocalStrings = staticCompositionLocalOf { PersianStrings }
