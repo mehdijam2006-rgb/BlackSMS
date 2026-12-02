@@ -8,8 +8,10 @@ import android.provider.Telephony
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.AppSettings
+import com.example.data.local.ComposeDraft
 import com.example.data.local.DeliveryStatus
 import com.example.data.local.ListEntryEntity
+import com.example.data.local.MessageDraft
 import com.example.data.local.MessageEntity
 import com.example.data.local.SettingsPreferences
 import com.example.data.local.SmartSmsDatabase
@@ -20,6 +22,7 @@ import com.example.domain.model.ListEntryType
 import com.example.domain.model.ListType
 import com.example.domain.model.MatchType
 import com.example.domain.model.PersianTextNormalizer
+import com.example.domain.model.SenderClassifier
 import com.example.domain.model.SenderType
 import com.example.domain.model.SmartFilterLevel
 import com.example.sms.DefaultSmsHelper
@@ -143,10 +146,45 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private data class DraftOverride<T>(val value: T?)
+
+    private val _threadDraftOverrides = MutableStateFlow<Map<String, DraftOverride<MessageDraft>>>(emptyMap())
+    private val _composeDraftOverride = MutableStateFlow<DraftOverride<ComposeDraft>?>(null)
+
     val settings: StateFlow<AppSettings> = repository.settings.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = AppSettings()
+    )
+
+    val threadDrafts: StateFlow<Map<String, MessageDraft>> = combine(
+        repository.threadDrafts,
+        _threadDraftOverrides
+    ) { persisted, overrides ->
+        if (overrides.isEmpty()) {
+            persisted
+        } else {
+            val merged = persisted.toMutableMap()
+            overrides.forEach { (key, override) ->
+                if (override.value == null) merged.remove(key) else merged[key] = override.value
+            }
+            merged
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyMap()
+    )
+
+    val composeDraft: StateFlow<ComposeDraft?> = combine(
+        repository.composeDraft,
+        _composeDraftOverride
+    ) { persisted, override ->
+        if (override != null) override.value else persisted
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = null
     )
 
     val unreadInboxCount: StateFlow<Int> = repository.unreadInboxCount.stateIn(
@@ -382,12 +420,53 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         _selectedBlockedThreadKeys.value = emptySet()
     }
 
+    fun saveThreadDraft(threadKey: String, text: String, attachmentUri: String? = null) {
+        if (threadKey.isBlank()) return
+        val normalized = if (text.isBlank() && attachmentUri == null) {
+            null
+        } else {
+            MessageDraft(text = text, attachmentUri = attachmentUri)
+        }
+        _threadDraftOverrides.value = _threadDraftOverrides.value + (threadKey to DraftOverride(normalized))
+        viewModelScope.launch {
+            repository.saveThreadDraft(threadKey, text, attachmentUri)
+        }
+    }
+
+    fun clearThreadDraft(threadKey: String) {
+        if (threadKey.isBlank()) return
+        _threadDraftOverrides.value = _threadDraftOverrides.value + (threadKey to DraftOverride(null))
+        viewModelScope.launch {
+            repository.clearThreadDraft(threadKey)
+        }
+    }
+
+    fun saveComposeDraft(recipient: String, body: String, attachmentUri: String? = null) {
+        val normalized = if (recipient.isBlank() && body.isBlank() && attachmentUri == null) {
+            null
+        } else {
+            ComposeDraft(recipient = recipient, body = body, attachmentUri = attachmentUri)
+        }
+        _composeDraftOverride.value = DraftOverride(normalized)
+        viewModelScope.launch {
+            repository.saveComposeDraft(recipient, body, attachmentUri)
+        }
+    }
+
+    fun clearComposeDraft() {
+        _composeDraftOverride.value = DraftOverride(null)
+        viewModelScope.launch {
+            repository.clearComposeDraft()
+        }
+    }
+
     fun sendSms(
         recipientRaw: String,
         body: String,
         attachmentUri: String? = null,
         selectedSim: SimCardInfo? = null
     ) {
+        clearThreadDraft(SenderClassifier.extractThreadKey(recipientRaw))
         viewModelScope.launch {
             val simSlotNumber = (selectedSim?.slotIndex ?: 0) + 1
             val messageId = repository.recordOutgoingMessage(
@@ -469,6 +548,7 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun deleteInboxThread(threadKey: String) {
+        _threadDraftOverrides.value = _threadDraftOverrides.value + (threadKey to DraftOverride(null))
         viewModelScope.launch {
             val messageIds = repository.getMessageIdsForThread(threadKey)
             SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
@@ -534,6 +614,7 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
     fun batchDeleteSelectedThreads() {
         val keys = _selectedThreadKeys.value.toList()
         if (keys.isEmpty()) return
+        _threadDraftOverrides.value = _threadDraftOverrides.value + keys.associateWith { DraftOverride(null) }
         viewModelScope.launch {
             keys.forEach { key ->
                 val messageIds = repository.getMessageIdsForThread(key)

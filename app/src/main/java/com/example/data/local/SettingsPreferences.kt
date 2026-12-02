@@ -14,8 +14,25 @@ import com.example.ui.theme.AppThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 private val Context.smartSmsDataStore: DataStore<Preferences> by preferencesDataStore(name = "black_sms_prefs")
+
+@Serializable
+data class MessageDraft(
+    val text: String = "",
+    val attachmentUri: String? = null,
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+@Serializable
+data class ComposeDraft(
+    val recipient: String = "",
+    val body: String = "",
+    val attachmentUri: String? = null
+)
 
 data class AppSettings(
     val smartFilterLevel: SmartFilterLevel = SmartFilterLevel.NORMAL,
@@ -39,6 +56,13 @@ class SettingsPreferences(private val context: Context) {
         val LAST_SEEN_BLOCKED_COUNT = intPreferencesKey("last_seen_blocked_count")
         val HAS_SEEDED = booleanPreferencesKey("has_seeded_initial_data")
         val HAS_SEEDED_DEFAULT_PHRASES = booleanPreferencesKey("has_seeded_default_phrases")
+        val THREAD_DRAFTS_JSON = stringPreferencesKey("thread_drafts_json")
+        val COMPOSE_DRAFT_JSON = stringPreferencesKey("compose_draft_json")
+    }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
     }
 
     val settingsFlow: Flow<AppSettings> = context.smartSmsDataStore.data.map { prefs ->
@@ -58,6 +82,26 @@ class SettingsPreferences(private val context: Context) {
             hasSeededInitialData = prefs[Keys.HAS_SEEDED] ?: false,
             hasSeededDefaultPhrases = prefs[Keys.HAS_SEEDED_DEFAULT_PHRASES] ?: false
         )
+    }
+
+    val threadDraftsFlow: Flow<Map<String, MessageDraft>> = context.smartSmsDataStore.data.map { prefs ->
+        val raw = prefs[Keys.THREAD_DRAFTS_JSON].orEmpty()
+        if (raw.isBlank()) {
+            emptyMap()
+        } else {
+            runCatching { json.decodeFromString<Map<String, MessageDraft>>(raw) }.getOrDefault(emptyMap())
+        }
+    }
+
+    val composeDraftFlow: Flow<ComposeDraft?> = context.smartSmsDataStore.data.map { prefs ->
+        val raw = prefs[Keys.COMPOSE_DRAFT_JSON].orEmpty()
+        if (raw.isBlank()) {
+            null
+        } else {
+            runCatching { json.decodeFromString<ComposeDraft>(raw) }
+                .getOrNull()
+                ?.takeIf { it.recipient.isNotBlank() || it.body.isNotBlank() || it.attachmentUri != null }
+        }
     }
 
     suspend fun getSettingsOnce(): AppSettings = settingsFlow.first()
@@ -92,5 +136,54 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun markDefaultPhrasesSeeded() {
         context.smartSmsDataStore.edit { it[Keys.HAS_SEEDED_DEFAULT_PHRASES] = true }
+    }
+
+    suspend fun saveThreadDraft(threadKey: String, text: String, attachmentUri: String? = null) {
+        if (threadKey.isBlank()) return
+        context.smartSmsDataStore.edit { prefs ->
+            val current = prefs[Keys.THREAD_DRAFTS_JSON]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { raw -> runCatching { json.decodeFromString<Map<String, MessageDraft>>(raw) }.getOrNull() }
+                ?.toMutableMap()
+                ?: mutableMapOf()
+            if (text.isBlank() && attachmentUri == null) {
+                current.remove(threadKey)
+            } else {
+                current[threadKey] = MessageDraft(
+                    text = text,
+                    attachmentUri = attachmentUri,
+                    updatedAt = System.currentTimeMillis()
+                )
+            }
+            if (current.isEmpty()) {
+                prefs.remove(Keys.THREAD_DRAFTS_JSON)
+            } else {
+                prefs[Keys.THREAD_DRAFTS_JSON] = json.encodeToString(current)
+            }
+        }
+    }
+
+    suspend fun clearThreadDraft(threadKey: String) {
+        saveThreadDraft(threadKey, text = "", attachmentUri = null)
+    }
+
+    suspend fun saveComposeDraft(recipient: String, body: String, attachmentUri: String? = null) {
+        context.smartSmsDataStore.edit { prefs ->
+            if (recipient.isBlank() && body.isBlank() && attachmentUri == null) {
+                prefs.remove(Keys.COMPOSE_DRAFT_JSON)
+            } else {
+                prefs[Keys.COMPOSE_DRAFT_JSON] = json.encodeToString(
+                    ComposeDraft(
+                        recipient = recipient,
+                        body = body,
+                        attachmentUri = attachmentUri
+                    )
+                )
+            }
+        }
+    }
+
+    suspend fun clearComposeDraft() {
+        saveComposeDraft(recipient = "", body = "", attachmentUri = null)
     }
 }

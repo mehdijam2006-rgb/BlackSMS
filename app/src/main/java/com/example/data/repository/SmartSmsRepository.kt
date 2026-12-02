@@ -1,12 +1,14 @@
 package com.example.data.repository
 
 import com.example.data.local.AppSettings
+import com.example.data.local.ComposeDraft
 import com.example.data.local.DeliveryStatus
 import com.example.data.local.FilterRuleDao
 import com.example.data.local.FilterRuleEntity
 import com.example.data.local.ListEntryDao
 import com.example.data.local.ListEntryEntity
 import com.example.data.local.MessageDao
+import com.example.data.local.MessageDraft
 import com.example.data.local.MessageEntity
 import com.example.data.local.SettingsPreferences
 import com.example.data.local.ThreadSummary
@@ -80,6 +82,8 @@ class SmartSmsRepository(
     val allRules: Flow<List<FilterRuleEntity>> = filterRuleDao.observeAllRules()
     val allListEntries: Flow<List<ListEntryEntity>> = listEntryDao.observeAllEntries()
     val settings: Flow<AppSettings> = settingsPrefs.settingsFlow
+    val threadDrafts: Flow<Map<String, MessageDraft>> = settingsPrefs.threadDraftsFlow
+    val composeDraft: Flow<ComposeDraft?> = settingsPrefs.composeDraftFlow
 
     fun observeThreadMessages(threadKey: String): Flow<List<MessageEntity>> =
         messageDao.observeThreadMessages(threadKey)
@@ -530,8 +534,22 @@ class SmartSmsRepository(
     suspend fun setThreadReadState(threadKey: String, isRead: Boolean) = messageDao.setThreadReadState(threadKey, isRead)
     suspend fun setThreadArchived(threadKey: String, archived: Boolean) = messageDao.setThreadArchived(threadKey, archived)
     suspend fun setThreadPinned(threadKey: String, pinned: Boolean) = messageDao.setThreadPinned(threadKey, pinned)
-    suspend fun deleteInboxThread(threadKey: String) = messageDao.deleteInboxThread(threadKey)
+    suspend fun deleteInboxThread(threadKey: String) {
+        messageDao.deleteInboxThread(threadKey)
+        settingsPrefs.clearThreadDraft(threadKey)
+    }
+
     suspend fun deleteListEntry(entryId: Long) = listEntryDao.deleteEntryById(entryId)
+
+    suspend fun saveThreadDraft(threadKey: String, text: String, attachmentUri: String? = null) =
+        settingsPrefs.saveThreadDraft(threadKey, text, attachmentUri)
+
+    suspend fun clearThreadDraft(threadKey: String) = settingsPrefs.clearThreadDraft(threadKey)
+
+    suspend fun saveComposeDraft(recipient: String, body: String, attachmentUri: String? = null) =
+        settingsPrefs.saveComposeDraft(recipient, body, attachmentUri)
+
+    suspend fun clearComposeDraft() = settingsPrefs.clearComposeDraft()
 
     suspend fun setSmartFilterLevel(level: SmartFilterLevel) = settingsPrefs.setSmartFilterLevel(level)
     suspend fun setAppLanguage(language: AppLanguage) = settingsPrefs.setAppLanguage(language)

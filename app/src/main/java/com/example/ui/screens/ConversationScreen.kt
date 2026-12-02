@@ -61,11 +61,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
@@ -88,8 +90,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.local.DeliveryStatus
+import com.example.data.local.MessageDraft
 import com.example.data.local.MessageEntity
 import com.example.domain.model.OtpExtractor
 import com.example.domain.model.PersianTextNormalizer
@@ -105,6 +111,7 @@ import com.example.ui.components.SimChooserDialog
 import com.example.ui.components.StickerIconBadge
 import com.example.ui.components.SystemSmsLauncher
 import com.example.ui.components.UriBitmapImage
+import com.example.ui.components.rememberDirectionalTextStyle
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.AmberGold
@@ -132,6 +139,9 @@ fun ConversationScreen(
     activeSims: List<SimCardInfo>,
     initialSearchQuery: String = "",
     targetMessageId: Long? = null,
+    initialDraft: MessageDraft? = null,
+    onDraftChange: (text: String, attachmentUri: String?) -> Unit = { _, _ -> },
+    onClearDraft: () -> Unit = {},
     onBack: () -> Unit,
     onMarkRead: (senderRaw: String) -> Unit,
     onSendSms: (recipient: String, body: String, attachmentUri: String?, selectedSim: SimCardInfo?) -> Unit,
@@ -143,6 +153,7 @@ fun ConversationScreen(
     onShowMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val clipboard = LocalClipboardManager.current
     val strings = LocalStrings.current
 
@@ -157,8 +168,37 @@ fun ConversationScreen(
             messages.map { it.simSlot }.distinct().size > 1
     }
 
-    var replyText by remember { mutableStateOf("") }
-    var attachmentUri by remember { mutableStateOf<String?>(null) }
+    var replyText by rememberSaveable(threadKey) { mutableStateOf(initialDraft?.text ?: "") }
+    var attachmentUri by rememberSaveable(threadKey) { mutableStateOf(initialDraft?.attachmentUri) }
+    var hasEditedDraft by rememberSaveable(threadKey) { mutableStateOf(false) }
+
+    LaunchedEffect(threadKey, initialDraft) {
+        if (!hasEditedDraft && replyText.isEmpty() && attachmentUri == null && initialDraft != null) {
+            replyText = initialDraft.text
+            attachmentUri = initialDraft.attachmentUri
+        }
+    }
+
+    val latestReplyText by rememberUpdatedState(replyText)
+    val latestAttachmentUri by rememberUpdatedState(attachmentUri)
+    val latestHasEditedDraft by rememberUpdatedState(hasEditedDraft)
+    val latestOnDraftChange by rememberUpdatedState(onDraftChange)
+
+    DisposableEffect(lifecycleOwner, threadKey) {
+        val observer = LifecycleEventObserver { _, event ->
+            if ((event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) && latestHasEditedDraft) {
+                latestOnDraftChange(latestReplyText, latestAttachmentUri)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (latestHasEditedDraft) {
+                latestOnDraftChange(latestReplyText, latestAttachmentUri)
+            }
+        }
+    }
+
     var menuExpanded by remember { mutableStateOf(false) }
     var actionTargetMessage by remember { mutableStateOf<MessageEntity?>(null) }
     var detailsMessage by remember { mutableStateOf<MessageEntity?>(null) }
@@ -215,7 +255,14 @@ fun ConversationScreen(
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri -> attachmentUri = uri?.toString() }
+        onResult = { uri ->
+            val newUri = uri?.toString()
+            if (newUri != null) {
+                attachmentUri = newUri
+                hasEditedDraft = true
+                onDraftChange(replyText, newUri)
+            }
+        }
     )
 
     BackHandler(enabled = isSearchOpen) {
@@ -420,7 +467,15 @@ fun ConversationScreen(
 
                             OutlinedTextField(
                                 value = replyText,
-                                onValueChange = { replyText = it },
+                                onValueChange = {
+                                    replyText = it
+                                    hasEditedDraft = true
+                                    onDraftChange(it, attachmentUri)
+                                },
+                                textStyle = rememberDirectionalTextStyle(
+                                    text = replyText,
+                                    baseStyle = MaterialTheme.typography.bodyLarge
+                                ),
                                 placeholder = { Text(strings.replyPlaceholder) },
                                 maxLines = 4,
                                 shape = RoundedCornerShape(22.dp),
@@ -438,6 +493,8 @@ fun ConversationScreen(
                                             onSendSms(senderRaw, replyText, attachmentUri, activeSims.firstOrNull())
                                             replyText = ""
                                             attachmentUri = null
+                                            hasEditedDraft = false
+                                            onClearDraft()
                                         }
                                     }
                                 },
@@ -482,6 +539,10 @@ fun ConversationScreen(
                         OutlinedTextField(
                             value = chatSearchQuery,
                             onValueChange = { chatSearchQuery = it },
+                            textStyle = rememberDirectionalTextStyle(
+                                text = chatSearchQuery,
+                                baseStyle = MaterialTheme.typography.bodyLarge
+                            ),
                             placeholder = {
                                 Text(
                                     strings.searchInChatHint,
@@ -642,6 +703,8 @@ fun ConversationScreen(
                     onSendSms(senderRaw, replyText, attachmentUri, sim)
                     replyText = ""
                     attachmentUri = null
+                    hasEditedDraft = false
+                    onClearDraft()
                 }
             },
             onDismiss = { showSimDialog = false }
@@ -899,7 +962,10 @@ private fun MessageBubble(
                     SelectionContainer {
                         Text(
                             text = displayBody,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = rememberDirectionalTextStyle(
+                                text = message.body,
+                                baseStyle = MaterialTheme.typography.bodyLarge
+                            ),
                             color = if (isOutgoing) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("message_body_${message.id}")
                         )

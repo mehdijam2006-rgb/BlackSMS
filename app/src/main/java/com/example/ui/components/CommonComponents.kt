@@ -556,21 +556,74 @@ fun ComposeSmsSheet(
     hasContactsPermission: Boolean,
     initialBody: String? = null,
     initialRecipient: String? = null,
+    savedDraft: com.example.data.local.ComposeDraft? = null,
+    onDraftChange: (recipient: String, body: String, attachmentUri: String?) -> Unit = { _, _, _ -> },
+    onClearDraft: () -> Unit = {},
     onRequestPermissions: () -> Unit,
     onDismiss: () -> Unit,
     onSendSms: (recipient: String, body: String, attachmentUri: String?, selectedSim: SimCardInfo?) -> Unit
 ) {
     val strings = LocalStrings.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var recipient by remember { mutableStateOf(initialRecipient ?: "") }
+    val isExplicitLaunch = !initialRecipient.isNullOrBlank() || !initialBody.isNullOrBlank()
+    var recipient by remember {
+        mutableStateOf(
+            if (isExplicitLaunch) (initialRecipient ?: "") else (savedDraft?.recipient ?: "")
+        )
+    }
     var selectedContactName by remember { mutableStateOf<String?>(null) }
-    var body by remember { mutableStateOf(initialBody ?: "") }
-    var attachmentUri by remember { mutableStateOf<String?>(null) }
+    var body by remember {
+        mutableStateOf(
+            if (isExplicitLaunch) (initialBody ?: "") else (savedDraft?.body ?: "")
+        )
+    }
+    var attachmentUri by remember {
+        mutableStateOf(
+            if (isExplicitLaunch) null else savedDraft?.attachmentUri
+        )
+    }
     var showSimDialog by remember { mutableStateOf(false) }
+    var draftClearedBySend by remember { mutableStateOf(false) }
+
+    val latestRecipient by androidx.compose.runtime.rememberUpdatedState(recipient)
+    val latestBody by androidx.compose.runtime.rememberUpdatedState(body)
+    val latestAttachmentUri by androidx.compose.runtime.rememberUpdatedState(attachmentUri)
+    val latestDraftClearedBySend by androidx.compose.runtime.rememberUpdatedState(draftClearedBySend)
+    val latestOnDraftChange by androidx.compose.runtime.rememberUpdatedState(onDraftChange)
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (!latestDraftClearedBySend && (
+                    event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                        event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+                    )
+            ) {
+                if (latestRecipient.isNotBlank() || latestBody.isNotBlank() || latestAttachmentUri != null) {
+                    latestOnDraftChange(latestRecipient, latestBody, latestAttachmentUri)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (!latestDraftClearedBySend &&
+                (latestRecipient.isNotBlank() || latestBody.isNotBlank() || latestAttachmentUri != null)
+            ) {
+                latestOnDraftChange(latestRecipient, latestBody, latestAttachmentUri)
+            }
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
-        onResult = { uri -> attachmentUri = uri?.toString() }
+        onResult = { uri ->
+            val newUri = uri?.toString()
+            if (newUri != null) {
+                attachmentUri = newUri
+                onDraftChange(recipient, body, newUri)
+            }
+        }
     )
 
     val filteredContacts = remember(contacts, recipient) {
@@ -618,7 +671,12 @@ fun ComposeSmsSheet(
                 onValueChange = {
                     recipient = it
                     selectedContactName = null
+                    onDraftChange(it, body, attachmentUri)
                 },
+                textStyle = rememberDirectionalTextStyle(
+                    text = recipient,
+                    baseStyle = MaterialTheme.typography.bodyLarge
+                ),
                 label = {
                     Text(
                         if (!selectedContactName.isNullOrBlank()) {
@@ -681,6 +739,7 @@ fun ComposeSmsSheet(
                                     .clickable {
                                         recipient = contact.phoneNumber
                                         selectedContactName = contact.name
+                                        onDraftChange(contact.phoneNumber, body, attachmentUri)
                                     }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -716,7 +775,14 @@ fun ComposeSmsSheet(
 
             OutlinedTextField(
                 value = body,
-                onValueChange = { body = it },
+                onValueChange = {
+                    body = it
+                    onDraftChange(recipient, it, attachmentUri)
+                },
+                textStyle = rememberDirectionalTextStyle(
+                    text = body,
+                    baseStyle = MaterialTheme.typography.bodyLarge
+                ),
                 label = { Text(strings.composeBodyLabel) },
                 minLines = 3,
                 maxLines = 5,
@@ -764,7 +830,9 @@ fun ComposeSmsSheet(
                     if (activeSims.size > 1) {
                         showSimDialog = true
                     } else {
+                        draftClearedBySend = true
                         onSendSms(recipient, body, attachmentUri, activeSims.firstOrNull())
+                        onClearDraft()
                         onDismiss()
                     }
                 },
@@ -787,7 +855,9 @@ fun ComposeSmsSheet(
             sims = activeSims,
             onSelectSim = { sim ->
                 showSimDialog = false
+                draftClearedBySend = true
                 onSendSms(recipient, body, attachmentUri, sim)
+                onClearDraft()
                 onDismiss()
             },
             onDismiss = { showSimDialog = false }

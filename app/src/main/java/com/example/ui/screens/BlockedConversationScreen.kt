@@ -91,6 +91,7 @@ import com.example.ui.components.PersianFormatters
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.StickerIconBadge
 import com.example.ui.components.UriBitmapImage
+import com.example.ui.components.rememberDirectionalTextStyle
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.AmberGold
@@ -329,6 +330,10 @@ fun BlockedConversationScreen(
                             OutlinedTextField(
                                 value = chatSearchQuery,
                                 onValueChange = { chatSearchQuery = it },
+                                textStyle = rememberDirectionalTextStyle(
+                                    text = chatSearchQuery,
+                                    baseStyle = MaterialTheme.typography.bodyLarge
+                                ),
                                 placeholder = { Text(strings.searchInChatHint) },
                                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                                 trailingIcon = {
@@ -762,7 +767,10 @@ private fun BlockedChatBubble(
                     SelectionContainer {
                         Text(
                             text = highlightedBody,
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = rememberDirectionalTextStyle(
+                                text = message.body,
+                                baseStyle = MaterialTheme.typography.bodyMedium
+                            ),
                             color = textColor,
                             modifier = Modifier.testTag("blocked_chat_body_${message.id}")
                         )

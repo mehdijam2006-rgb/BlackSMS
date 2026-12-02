@@ -174,7 +174,9 @@ data class AppStrings(
     val confirmDeleteBlockedThreadsBody: String,
     val msgBlockedThreadDeleted: String,
     val msgBlockedThreadRestored: String,
-    val msgBlockedThreadRestoredAndAllowed: String
+    val msgBlockedThreadRestoredAndAllowed: String,
+    val draftPrefix: String,
+    val draftAttachmentLabel: String
 )
 
 val PersianStrings = AppStrings(
@@ -340,7 +342,9 @@ val PersianStrings = AppStrings(
     confirmDeleteBlockedThreadsBody = "تمام پیام‌های مسدودشده فرستنده‌های انتخاب‌شده برای همیشه حذف خواهند شد.",
     msgBlockedThreadDeleted = "گفتگوی اسپم حذف شد.",
     msgBlockedThreadRestored = "همه پیام‌های این فرستنده به صندوق بازیابی شدند.",
-    msgBlockedThreadRestoredAndAllowed = "پیام‌ها بازیابی و فرستنده مجاز شد."
+    msgBlockedThreadRestoredAndAllowed = "پیام‌ها بازیابی و فرستنده مجاز شد.",
+    draftPrefix = "پیش‌نویس: ",
+    draftAttachmentLabel = "[پیوست]"
 )
 
 val EnglishStrings = AppStrings(
@@ -506,7 +510,9 @@ val EnglishStrings = AppStrings(
     confirmDeleteBlockedThreadsBody = "All blocked messages from the selected senders will be permanently deleted.",
     msgBlockedThreadDeleted = "Spam conversation deleted.",
     msgBlockedThreadRestored = "All messages from this sender moved to Messages.",
-    msgBlockedThreadRestoredAndAllowed = "Messages restored and sender allowed."
+    msgBlockedThreadRestoredAndAllowed = "Messages restored and sender allowed.",
+    draftPrefix = "Draft: ",
+    draftAttachmentLabel = "[Attachment]"
 )
 
 val LocalStrings = staticCompositionLocalOf { PersianStrings }

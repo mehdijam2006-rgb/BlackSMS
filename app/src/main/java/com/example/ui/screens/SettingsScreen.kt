@@ -70,6 +70,7 @@ import com.example.data.local.AppSettings
 import com.example.data.local.ListEntryEntity
 import com.example.domain.model.SmartFilterLevel
 import com.example.ui.components.AppIcons
+import com.example.ui.components.rememberDirectionalTextStyle
 import com.example.ui.i18n.AppLanguage
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.AmberGold
@@ -364,6 +365,10 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = senderInput,
                         onValueChange = { senderInput = it },
+                        textStyle = rememberDirectionalTextStyle(
+                            text = senderInput,
+                            baseStyle = MaterialTheme.typography.bodyLarge
+                        ),
                         placeholder = { Text(strings.settingsSenderPlaceholder) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
@@ -474,6 +479,10 @@ fun SettingsScreen(
                     OutlinedTextField(
                         value = phraseInput,
                         onValueChange = { phraseInput = it },
+                        textStyle = rememberDirectionalTextStyle(
+                            text = phraseInput,
+                            baseStyle = MaterialTheme.typography.bodyLarge
+                        ),
                         placeholder = { Text(strings.settingsPhrasePlaceholder) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),

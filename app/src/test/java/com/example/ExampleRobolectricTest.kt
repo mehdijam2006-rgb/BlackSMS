@@ -672,4 +672,23 @@ class ExampleRobolectricTest {
             shadowNotifManager.allNotifications.single().extras.getString(SmsNotificationHelper.EXTRA_THREAD_KEY)
         )
     }
+
+    @Test
+    fun `thread drafts and compose drafts persist and clear cleanly`() = runBlocking {
+        val threadKey = "09123456789"
+        repository.saveThreadDraft(threadKey, "متن پیش‌نویس ذخیره شده", null)
+        val savedDrafts = repository.threadDrafts.first()
+        assertEquals("متن پیش‌نویس ذخیره شده", savedDrafts[threadKey]?.text)
+
+        repository.clearThreadDraft(threadKey)
+        assertFalse(repository.threadDrafts.first().containsKey(threadKey))
+
+        repository.saveComposeDraft("09120000000", "Compose draft body", null)
+        val savedCompose = repository.composeDraft.first()
+        assertEquals("09120000000", savedCompose?.recipient)
+        assertEquals("Compose draft body", savedCompose?.body)
+
+        repository.clearComposeDraft()
+        assertEquals(null, repository.composeDraft.first())
+    }
 }

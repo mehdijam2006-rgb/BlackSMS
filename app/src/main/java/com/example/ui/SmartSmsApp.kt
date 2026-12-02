@@ -126,6 +126,8 @@ fun SmartSmsApp(
     val unseenBlockedCount by viewModel.unseenBlockedCount.collectAsStateWithLifecycle()
     val threads by viewModel.filteredThreads.collectAsStateWithLifecycle()
     val matchingInboxMessages by viewModel.matchingInboxMessages.collectAsStateWithLifecycle()
+    val threadDrafts by viewModel.threadDrafts.collectAsStateWithLifecycle()
+    val composeDraft by viewModel.composeDraft.collectAsStateWithLifecycle()
     val selectedThreadKeys by viewModel.selectedThreadKeys.collectAsStateWithLifecycle()
     val inboxSearch by viewModel.inboxSearch.collectAsStateWithLifecycle()
     val inboxFilter by viewModel.inboxFilter.collectAsStateWithLifecycle()
@@ -498,6 +500,7 @@ fun SmartSmsApp(
                                 InboxScreen(
                                     threads = threads,
                                     matchingMessages = matchingInboxMessages,
+                                    drafts = threadDrafts,
                                     selectedThreadKeys = selectedThreadKeys,
                                     searchQuery = inboxSearch,
                                     isSearchOpen = isInboxSearchOpen,
@@ -610,6 +613,13 @@ fun SmartSmsApp(
                                     activeSims = activeSims,
                                     initialSearchQuery = route.initialSearchQuery,
                                     targetMessageId = route.targetMessageId,
+                                    initialDraft = threadDrafts[route.threadKey],
+                                    onDraftChange = { text, uri ->
+                                        viewModel.saveThreadDraft(route.threadKey, text, uri)
+                                    },
+                                    onClearDraft = {
+                                        viewModel.clearThreadDraft(route.threadKey)
+                                    },
                                     onBack = { navController.popBackStack() },
                                     onMarkRead = { sender ->
                                         viewModel.markThreadRead(route.threadKey, sender)
@@ -673,6 +683,9 @@ fun SmartSmsApp(
                     hasContactsPermission = hasContactsPermission,
                     initialBody = composeBody,
                     initialRecipient = composeRecipient,
+                    savedDraft = composeDraft,
+                    onDraftChange = viewModel::saveComposeDraft,
+                    onClearDraft = viewModel::clearComposeDraft,
                     onRequestPermissions = requestAllPermissions,
                     onDismiss = {
                         showComposeSheet = false

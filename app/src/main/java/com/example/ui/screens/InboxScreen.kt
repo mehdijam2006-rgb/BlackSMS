@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.example.data.local.MessageDraft
 import com.example.data.local.ThreadSummary
 import com.example.domain.model.OtpExtractor
 import com.example.domain.model.PersianTextNormalizer
@@ -85,6 +86,7 @@ import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.PersianFormatters
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.StickerIconBadge
+import com.example.ui.components.rememberDirectionalTextStyle
 import com.example.ui.i18n.LocalStrings
 import com.example.ui.theme.AmberGold
 import com.example.ui.theme.ElectricIndigo
@@ -102,6 +104,7 @@ import com.example.ui.viewmodel.SearchMessageMatch
 fun InboxScreen(
     threads: List<ThreadSummary>,
     matchingMessages: List<SearchMessageMatch> = emptyList(),
+    drafts: Map<String, MessageDraft> = emptyMap(),
     selectedThreadKeys: Set<String>,
     searchQuery: String,
     isSearchOpen: Boolean,
@@ -379,6 +382,7 @@ fun InboxScreen(
                     items(threads, key = { it.threadKey }) { thread ->
                         ThreadCard(
                             thread = thread,
+                            draft = drafts[thread.threadKey],
                             isSelected = thread.threadKey in selectedThreadKeys,
                             selectionMode = selectedThreadKeys.isNotEmpty(),
                             showSimBadge = showSimBadge || thread.lastSimSlot > 1,
@@ -427,6 +431,10 @@ fun InboxScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = onSearchChange,
+                    textStyle = rememberDirectionalTextStyle(
+                        text = searchQuery,
+                        baseStyle = MaterialTheme.typography.bodyLarge
+                    ),
                     placeholder = { Text(strings.searchInboxHint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
                     trailingIcon = {
@@ -535,6 +543,7 @@ fun InboxScreen(
 @Composable
 private fun ThreadCard(
     thread: ThreadSummary,
+    draft: MessageDraft? = null,
     isSelected: Boolean,
     selectionMode: Boolean,
     showSimBadge: Boolean,
@@ -550,7 +559,29 @@ private fun ThreadCard(
     val strings = LocalStrings.current
     var menuExpanded by remember { mutableStateOf(false) }
     val hasUnread = thread.unreadCount > 0
-    val previewBody = thread.matchedSnippet ?: thread.lastBody
+    val hasDraft = draft != null && (draft.text.isNotBlank() || draft.attachmentUri != null)
+    val draftTextDisplay = if (hasDraft) {
+        draft?.text?.takeIf { it.isNotBlank() } ?: strings.draftAttachmentLabel
+    } else {
+        ""
+    }
+    val previewDirectionSource = when {
+        thread.matchedSnippet != null -> thread.matchedSnippet
+        hasDraft -> draftTextDisplay
+        else -> thread.lastBody
+    }
+    val previewAnnotated = remember(thread.matchedSnippet, thread.lastBody, hasDraft, draftTextDisplay, strings.draftPrefix) {
+        if (hasDraft && thread.matchedSnippet == null) {
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = TangerineOrange, fontWeight = FontWeight.Bold)) {
+                    append(strings.draftPrefix)
+                }
+                append(draftTextDisplay)
+            }
+        } else {
+            AnnotatedString(thread.matchedSnippet ?: thread.lastBody)
+        }
+    }
     val otpCode = remember(thread.lastBody) { OtpExtractor.extractOtp(thread.lastBody) }
 
     Card(
@@ -687,18 +718,27 @@ private fun ThreadCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = previewBody,
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontWeight = if (hasUnread || thread.matchedSnippet != null) FontWeight.Medium else FontWeight.Normal
+                        text = previewAnnotated,
+                        style = rememberDirectionalTextStyle(
+                            text = previewDirectionSource,
+                            baseStyle = MaterialTheme.typography.bodyMedium.copy(
+                                fontWeight = if (hasUnread || thread.matchedSnippet != null || hasDraft) {
+                                    FontWeight.Medium
+                                } else {
+                                    FontWeight.Normal
+                                }
+                            )
                         ),
                         color = when {
                             thread.matchedSnippet != null -> MaterialTheme.colorScheme.primary
-                            hasUnread -> MaterialTheme.colorScheme.onSurface
+                            hasUnread || hasDraft -> MaterialTheme.colorScheme.onSurface
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("thread_preview_${thread.threadKey}")
                     )
 
                     if (hasUnread) {
@@ -951,7 +991,10 @@ private fun SearchMessageMatchCard(
 
             Text(
                 text = highlightedBody,
-                style = MaterialTheme.typography.bodyMedium,
+                style = rememberDirectionalTextStyle(
+                    text = msg.body,
+                    baseStyle = MaterialTheme.typography.bodyMedium
+                ),
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )

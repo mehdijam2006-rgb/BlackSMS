@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.components.AppIcons
 import com.example.ui.components.EmptyStateBanner
 import com.example.ui.components.PersianFormatters
+import com.example.ui.components.rememberDirectionalTextStyle
 import com.example.ui.components.SenderAvatar
 import com.example.ui.components.StickerIconBadge
 import com.example.ui.i18n.AppLanguage
@@ -150,6 +151,10 @@ fun BlockedScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = onSearchChange,
+                textStyle = rememberDirectionalTextStyle(
+                    text = searchQuery,
+                    baseStyle = MaterialTheme.typography.bodyLarge
+                ),
                 placeholder = { Text(strings.searchBlockedHint) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 trailingIcon = {
@@ -419,10 +424,14 @@ private fun BlockedThreadCard(
                 }
             }
 
+            val directionalBodyStyle = rememberDirectionalTextStyle(
+                text = thread.lastBody,
+                baseStyle = MaterialTheme.typography.bodyMedium
+            )
             if (selectionMode) {
                 Text(
                     text = thread.lastBody,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = directionalBodyStyle,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -430,7 +439,7 @@ private fun BlockedThreadCard(
                 SelectionContainer {
                     Text(
                         text = thread.lastBody,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = directionalBodyStyle,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("blocked_thread_body_${thread.threadKey}")
