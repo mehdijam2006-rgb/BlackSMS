@@ -63,7 +63,7 @@ interface MessageDao {
     @Query("SELECT * FROM messages WHERE isBlocked = 1 AND isOutgoing = 0 ORDER BY timestamp DESC LIMIT 150")
     suspend fun getRecentBlockedMessages(): List<MessageEntity>
 
-    @Query("SELECT COUNT(*) FROM messages WHERE dedupHash = :hash AND timestamp >= :minTimestamp")
+    @Query("SELECT COUNT(*) FROM messages WHERE dedupHash = :hash AND isOutgoing = 0 AND timestamp >= :minTimestamp")
     suspend fun countRecentDuplicate(hash: String, minTimestamp: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -71,6 +71,18 @@ interface MessageDao {
 
     @Query("SELECT id FROM messages WHERE threadKey = :threadKey")
     suspend fun getMessageIdsForThread(threadKey: String): List<Long>
+
+    @Query("SELECT systemSmsId FROM messages WHERE id = :messageId AND systemSmsId IS NOT NULL")
+    suspend fun getSystemSmsIdForMessage(messageId: Long): Long?
+
+    @Query("SELECT systemSmsId FROM messages WHERE id IN (:ids) AND systemSmsId IS NOT NULL AND isBlocked = 1")
+    suspend fun getSystemSmsIdsForBlockedMessages(ids: List<Long>): List<Long>
+
+    @Query("SELECT systemSmsId FROM messages WHERE threadKey = :threadKey AND isBlocked = 0 AND systemSmsId IS NOT NULL")
+    suspend fun getSystemSmsIdsForInboxThread(threadKey: String): List<Long>
+
+    @Query("SELECT systemSmsId FROM messages WHERE threadKey = :threadKey AND isBlocked = 1 AND systemSmsId IS NOT NULL")
+    suspend fun getSystemSmsIdsForBlockedThread(threadKey: String): List<Long>
 
     @Query("UPDATE messages SET isRead = 1 WHERE threadKey = :threadKey AND isBlocked = 0")
     suspend fun markThreadRead(threadKey: String)

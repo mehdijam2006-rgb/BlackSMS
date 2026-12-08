@@ -56,9 +56,7 @@ class SmsNotificationActionReceiver : BroadcastReceiver() {
                 if (threadKey.isNotBlank()) {
                     repo.markThreadRead(threadKey)
                 }
-                if (senderRaw.isNotBlank()) {
-                    DeviceSmsManager.markSenderReadInSystem(appContext, senderRaw)
-                }
+                DeviceSmsManager.markThreadReadInSystem(appContext, threadKey, senderRaw)
 
                 if (action == SmsNotificationHelper.ACTION_REPLY &&
                     replyText.isNotBlank() &&

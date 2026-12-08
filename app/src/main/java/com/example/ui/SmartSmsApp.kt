@@ -136,6 +136,7 @@ fun SmartSmsApp(
     val blockedFilter by viewModel.blockedFilter.collectAsStateWithLifecycle()
     val selectedBlockedThreadKeys by viewModel.selectedBlockedThreadKeys.collectAsStateWithLifecycle()
     val hasSmsPermissions by viewModel.hasSmsPermissions.collectAsStateWithLifecycle()
+    val hasReadSmsPermission by viewModel.hasReadSmsPermission.collectAsStateWithLifecycle()
     val hasContactsPermission by viewModel.hasContactsPermission.collectAsStateWithLifecycle()
     val isDefaultSmsApp by viewModel.isDefaultSmsApp.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
@@ -320,7 +321,7 @@ fun SmartSmsApp(
                                                 )
                                             }
                                         }
-                                        if (hasSmsPermissions) {
+                                        if (hasReadSmsPermission) {
                                             IconButton(
                                                 onClick = { viewModel.syncDeviceMessages(notifyUser = true) },
                                                 enabled = !isSyncing,
@@ -576,6 +577,7 @@ fun SmartSmsApp(
                                     settings = settings,
                                     isDefaultSmsApp = isDefaultSmsApp,
                                     hasSmsPermissions = hasSmsPermissions && hasContactsPermission,
+                                    canSyncSms = hasReadSmsPermission,
                                     isSyncing = isSyncing,
                                     blockedSenders = blockedSenders,
                                     blockedPhrases = blockedPhrases,

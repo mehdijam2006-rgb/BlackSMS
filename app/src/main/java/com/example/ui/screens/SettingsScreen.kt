@@ -89,6 +89,7 @@ fun SettingsScreen(
     settings: AppSettings,
     isDefaultSmsApp: Boolean,
     hasSmsPermissions: Boolean,
+    canSyncSms: Boolean = hasSmsPermissions,
     isSyncing: Boolean,
     blockedSenders: List<ListEntryEntity>,
     blockedPhrases: List<ListEntryEntity>,
@@ -264,7 +265,8 @@ fun SettingsScreen(
                         ) {
                             Text(strings.grantPermissionBtn)
                         }
-                    } else {
+                    }
+                    if (canSyncSms) {
                         FilledTonalButton(
                             onClick = onSyncSms,
                             enabled = !isSyncing,

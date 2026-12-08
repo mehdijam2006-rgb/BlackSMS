@@ -103,9 +103,9 @@ import java.util.Locale
 import kotlin.math.abs
 
 object PersianFormatters {
-    private val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-    private val dateOnlyFormat = SimpleDateFormat("yyyy/MM/dd", Locale.getDefault())
-    private val dateTimeFormat = SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.getDefault())
+    private fun timeFormat() = SimpleDateFormat("HH:mm", Locale.US)
+    private fun dateOnlyFormat() = SimpleDateFormat("yyyy/MM/dd", Locale.US)
+    private fun dateTimeFormat() = SimpleDateFormat("yyyy/MM/dd - HH:mm", Locale.US)
 
     fun toPersianDigits(input: String): String {
         val sb = StringBuilder(input.length)
@@ -123,7 +123,7 @@ object PersianFormatters {
         if (language == AppLanguage.FA) toPersianDigits(input) else input
 
     fun formatTimeOnly(timestamp: Long, language: AppLanguage): String =
-        formatDigits(timeFormat.format(Date(timestamp)), language)
+        formatDigits(timeFormat().format(Date(timestamp)), language)
 
     fun isSameDay(t1: Long, t2: Long): Boolean {
         val c1 = Calendar.getInstance().apply { timeInMillis = t1 }
@@ -142,7 +142,7 @@ object PersianFormatters {
         if (isSameDay(timestamp, now)) return todayLabel
         val yesterday = now - 86_400_000L
         if (isSameDay(timestamp, yesterday)) return yesterdayLabel
-        return formatDigits(dateOnlyFormat.format(Date(timestamp)), language)
+        return formatDigits(dateOnlyFormat().format(Date(timestamp)), language)
     }
 
     fun formatRelativeOrTime(timestamp: Long, language: AppLanguage): String {
@@ -152,21 +152,21 @@ object PersianFormatters {
             when {
                 diff in 0..60_000L -> "Just now"
                 diff in 0..3600_000L -> "${diff / 60_000L}m ago"
-                isSameDay(timestamp, now) -> timeFormat.format(Date(timestamp))
-                else -> dateOnlyFormat.format(Date(timestamp))
+                isSameDay(timestamp, now) -> timeFormat().format(Date(timestamp))
+                else -> dateOnlyFormat().format(Date(timestamp))
             }
         } else {
             when {
                 diff in 0..60_000L -> "لحظاتی پیش"
                 diff in 0..3600_000L -> toPersianDigits("${diff / 60_000L} دقیقه پیش")
-                isSameDay(timestamp, now) -> toPersianDigits(timeFormat.format(Date(timestamp)))
-                else -> toPersianDigits(dateOnlyFormat.format(Date(timestamp)))
+                isSameDay(timestamp, now) -> toPersianDigits(timeFormat().format(Date(timestamp)))
+                else -> toPersianDigits(dateOnlyFormat().format(Date(timestamp)))
             }
         }
     }
 
     fun formatFullDateTime(timestamp: Long, language: AppLanguage): String =
-        formatDigits(dateTimeFormat.format(Date(timestamp)), language)
+        formatDigits(dateTimeFormat().format(Date(timestamp)), language)
 }
 
 object SystemSmsLauncher {
@@ -183,10 +183,41 @@ object SystemSmsLauncher {
         } catch (_: Exception) {
             Toast.makeText(
                 context,
-                "SMS permission required.",
+                "No SMS app available.",
                 Toast.LENGTH_SHORT
             ).show()
             false
+        }
+    }
+
+    fun launchSystemMmsComposer(
+        context: Context,
+        recipient: String,
+        body: String,
+        attachmentUri: String
+    ): Boolean {
+        val cleanRecipient = recipient.trim()
+        val parsedUri = runCatching { Uri.parse(attachmentUri) }.getOrNull()
+        if (parsedUri == null) {
+            return launchSystemSmsComposer(context, cleanRecipient, body)
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/*"
+            putExtra(Intent.EXTRA_STREAM, parsedUri)
+            if (cleanRecipient.isNotEmpty()) {
+                putExtra("address", cleanRecipient)
+            }
+            if (body.isNotBlank()) {
+                putExtra("sms_body", body)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return try {
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            launchSystemSmsComposer(context, cleanRecipient, body)
         }
     }
 
@@ -791,6 +822,46 @@ fun ComposeSmsSheet(
                     .fillMaxWidth()
                     .testTag("compose_body_input")
             )
+
+            attachmentUri?.let { uri ->
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        UriBitmapImage(
+                            uriString = uri,
+                            contentDescription = strings.attachmentPreviewLabel,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Text(
+                            text = strings.attachmentPreviewLabel,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = {
+                                attachmentUri = null
+                                onDraftChange(recipient, body, null)
+                            },
+                            modifier = Modifier.testTag("compose_remove_attachment_btn")
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = strings.removeAttachmentDesc)
+                        }
+                    }
+                }
+            }
 
             val parts = SmsPartCalculator.calculateParts(body)
             Row(

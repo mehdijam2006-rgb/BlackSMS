@@ -14,6 +14,7 @@ import android.telephony.SubscriptionManager
 import androidx.core.database.getIntOrNull
 import androidx.core.database.getLongOrNull
 import androidx.core.database.getStringOrNull
+import com.example.domain.model.SenderClassifier
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -26,7 +27,8 @@ data class SimCardInfo(
 
 data class SendSmsOutcome(
     val sentDirectly: Boolean,
-    val systemSmsId: Long? = null
+    val systemSmsId: Long? = null,
+    val missingPermission: Boolean = false
 )
 
 data class DeviceSmsRecord(
@@ -200,7 +202,7 @@ object DeviceSmsManager {
                         fullProjection,
                         null,
                         null,
-                        "${Telephony.Sms.DATE} DESC LIMIT $limit"
+                        "${Telephony.Sms.DATE} DESC"
                     )
                 } catch (_: IllegalArgumentException) {
                     resolver.query(
@@ -208,7 +210,7 @@ object DeviceSmsManager {
                         fallbackProjection,
                         null,
                         null,
-                        "${Telephony.Sms.DATE} DESC LIMIT $limit"
+                        "${Telephony.Sms.DATE} DESC"
                     )
                 }
 
@@ -221,7 +223,7 @@ object DeviceSmsManager {
                     val readIdx = c.getColumnIndex(Telephony.Sms.READ)
                     val subIdx = c.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
 
-                    while (c.moveToNext()) {
+                    while (c.moveToNext() && rawSmsList.size < limit) {
                         val sysId = if (idIdx >= 0) c.getLongOrNull(idIdx) ?: continue else continue
                         val address = if (addrIdx >= 0) c.getStringOrNull(addrIdx).orEmpty() else ""
                         val body = if (bodyIdx >= 0) c.getStringOrNull(bodyIdx).orEmpty() else ""
@@ -282,7 +284,7 @@ object DeviceSmsManager {
                         mmsProjFull,
                         null,
                         null,
-                        "${Telephony.Mms.DATE} DESC LIMIT 100"
+                        "${Telephony.Mms.DATE} DESC"
                     )
                 } catch (_: IllegalArgumentException) {
                     resolver.query(
@@ -290,7 +292,7 @@ object DeviceSmsManager {
                         mmsProjFallback,
                         null,
                         null,
-                        "${Telephony.Mms.DATE} DESC LIMIT 100"
+                        "${Telephony.Mms.DATE} DESC"
                     )
                 }
 
@@ -301,7 +303,7 @@ object DeviceSmsManager {
                     val readIdx = c.getColumnIndex(Telephony.Mms.READ)
                     val subIdx = c.getColumnIndex(Telephony.Mms.SUBSCRIPTION_ID)
 
-                    while (c.moveToNext()) {
+                    while (c.moveToNext() && rawMmsList.size < 100) {
                         val mmsId = if (idIdx >= 0) c.getLongOrNull(idIdx) ?: continue else continue
                         val rawDate = if (dateIdx >= 0) c.getLongOrNull(dateIdx) ?: 0L else 0L
                         val ts = if (rawDate in 1L until 10_000_000_000L) rawDate * 1000L else rawDate
@@ -455,8 +457,10 @@ object DeviceSmsManager {
         requestDeliveryReport: Boolean = true
     ): SendSmsOutcome {
         val cleanRecipient = recipient.trim()
-        if (cleanRecipient.isEmpty() || body.isEmpty()) return SendSmsOutcome(false)
-        if (!DefaultSmsHelper.hasSendSmsPermission(context)) return SendSmsOutcome(false)
+        if (cleanRecipient.isEmpty() || body.isEmpty()) return SendSmsOutcome(sentDirectly = false)
+        if (!DefaultSmsHelper.hasSendSmsPermission(context)) {
+            return SendSmsOutcome(sentDirectly = false, missingPermission = true)
+        }
 
         return try {
             val smsManager = resolveSmsManager(context, subscriptionId) ?: return SendSmsOutcome(false)
@@ -591,7 +595,61 @@ object DeviceSmsManager {
     }
 
     fun markSenderReadInSystem(context: Context, senderRaw: String) {
-        if (!DefaultSmsHelper.isDefaultSmsApp(context) || senderRaw.isBlank()) return
+        val threadKey = if (senderRaw.isNotBlank()) SenderClassifier.extractThreadKey(senderRaw) else ""
+        markThreadReadInSystem(context, threadKey, senderRaw)
+    }
+
+    fun markThreadReadInSystem(context: Context, threadKey: String, senderRaw: String = "") {
+        if (!DefaultSmsHelper.isDefaultSmsApp(context)) return
+        if (threadKey.isBlank() && senderRaw.isBlank()) return
+        try {
+            val resolver = context.contentResolver
+            val values = ContentValues().apply {
+                put(Telephony.Sms.READ, 1)
+                put(Telephony.Sms.SEEN, 1)
+            }
+            if (senderRaw.isNotBlank()) {
+                resolver.update(
+                    Telephony.Sms.Inbox.CONTENT_URI,
+                    values,
+                    "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.READ} = 0",
+                    arrayOf(senderRaw)
+                )
+            }
+            if (threadKey.isNotBlank()) {
+                val matchingIds = mutableListOf<Long>()
+                resolver.query(
+                    Telephony.Sms.Inbox.CONTENT_URI,
+                    arrayOf(Telephony.Sms._ID, Telephony.Sms.ADDRESS),
+                    "${Telephony.Sms.READ} = 0",
+                    null,
+                    null
+                )?.use { c ->
+                    val idIdx = c.getColumnIndex(Telephony.Sms._ID)
+                    val addrIdx = c.getColumnIndex(Telephony.Sms.ADDRESS)
+                    while (c.moveToNext()) {
+                        val id = if (idIdx >= 0) c.getLongOrNull(idIdx) ?: continue else continue
+                        val addr = if (addrIdx >= 0) c.getStringOrNull(addrIdx).orEmpty() else ""
+                        if (SenderClassifier.extractThreadKey(addr) == threadKey) {
+                            matchingIds += id
+                        }
+                    }
+                }
+                for (id in matchingIds) {
+                    resolver.update(
+                        Telephony.Sms.Inbox.CONTENT_URI,
+                        values,
+                        "${Telephony.Sms._ID} = ?",
+                        arrayOf(id.toString())
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun markAllReadInSystem(context: Context) {
+        if (!DefaultSmsHelper.isDefaultSmsApp(context)) return
         try {
             val values = ContentValues().apply {
                 put(Telephony.Sms.READ, 1)
@@ -600,10 +658,44 @@ object DeviceSmsManager {
             context.contentResolver.update(
                 Telephony.Sms.Inbox.CONTENT_URI,
                 values,
-                "${Telephony.Sms.ADDRESS} = ? AND ${Telephony.Sms.READ} = 0",
-                arrayOf(senderRaw)
+                "${Telephony.Sms.READ} = 0",
+                null
+            )
+            val mmsValues = ContentValues().apply {
+                put(Telephony.Mms.READ, 1)
+                put(Telephony.Mms.SEEN, 1)
+            }
+            context.contentResolver.update(
+                Telephony.Mms.Inbox.CONTENT_URI,
+                mmsValues,
+                "${Telephony.Mms.READ} = 0",
+                null
             )
         } catch (_: Exception) {
+        }
+    }
+
+    fun deleteSystemMessages(context: Context, systemSmsIds: Collection<Long>) {
+        if (!DefaultSmsHelper.isDefaultSmsApp(context) || systemSmsIds.isEmpty()) return
+        val resolver = context.contentResolver
+        for (rawId in systemSmsIds) {
+            try {
+                if (rawId > 0L) {
+                    resolver.delete(
+                        Telephony.Sms.CONTENT_URI,
+                        "${Telephony.Sms._ID} = ?",
+                        arrayOf(rawId.toString())
+                    )
+                } else if (rawId < 0L) {
+                    val mmsId = -rawId
+                    resolver.delete(
+                        Telephony.Mms.CONTENT_URI,
+                        "${Telephony.Mms._ID} = ?",
+                        arrayOf(mmsId.toString())
+                    )
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 }

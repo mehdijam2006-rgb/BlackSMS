@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.IBinder
+import android.provider.Telephony
 import android.telephony.TelephonyManager
 import com.example.data.local.DeliveryStatus
 import com.example.data.local.SettingsPreferences
@@ -20,7 +21,7 @@ import kotlinx.coroutines.launch
  */
 class MmsDeliverReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != "android.provider.Telephony.WAP_PUSH_DELIVER_ACTION") return
+        if (intent.action != Telephony.Sms.Intents.WAP_PUSH_DELIVER_ACTION) return
         val appContext = context.applicationContext
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
@@ -55,7 +56,11 @@ class HeadlessSmsSendService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == TelephonyManager.ACTION_RESPOND_VIA_MESSAGE) {
             val recipient = intent.data?.let { uri: Uri ->
-                uri.schemeSpecificPart?.substringBefore('?')?.trim()
+                uri.schemeSpecificPart
+                    ?.substringBefore('?')
+                    ?.let { Uri.decode(it) }
+                    ?.trimStart('/')
+                    ?.trim()
             }.orEmpty()
             val message = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
             if (recipient.isNotBlank() && message.isNotBlank()) {

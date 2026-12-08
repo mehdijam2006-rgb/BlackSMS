@@ -140,6 +140,7 @@ class SmartSmsRepository(
      */
     suspend fun syncDeviceRecords(records: List<DeviceSmsRecord>): Int {
         if (records.isEmpty()) return 0
+        val deletedSystemIds = settingsPrefs.getDeletedSystemIdsOnce()
         val existingSyncedMap = messageDao.getAllSyncedMessages()
             .mapNotNull { msg -> msg.systemSmsId?.let { it to msg } }
             .toMap()
@@ -154,6 +155,9 @@ class SmartSmsRepository(
 
         var importedCount = 0
         for (rec in records.sortedBy { it.timestamp }) {
+            if (rec.systemId in deletedSystemIds) {
+                continue
+            }
             val alreadySynced = existingSyncedMap[rec.systemId]
             if (alreadySynced != null) {
                 if (rec.simSlot > 0 && alreadySynced.simSlot != rec.simSlot) {
@@ -407,15 +411,26 @@ class SmartSmsRepository(
     suspend fun addSenderToWhitelist(senderRaw: String) {
         val trimmed = senderRaw.trim()
         if (trimmed.isEmpty()) return
+        val threadKey = SenderClassifier.extractThreadKey(trimmed)
         val type = SenderClassifier.classify(trimmed)
         val entryType = if (type == SenderType.ALPHANUMERIC) {
             ListEntryType.ALPHANUMERIC_SENDER
         } else {
             ListEntryType.PHONE_NUMBER
         }
-        val existing = listEntryDao.getAllEntriesOnce().any {
-            it.listType == ListType.WHITELIST && it.value.equals(trimmed, ignoreCase = true)
-        }
+        val allEntries = listEntryDao.getAllEntriesOnce()
+        val conflictingIds = SenderListConflictHelper.findConflictingIds(
+            entries = allEntries,
+            targetListType = ListType.BLACKLIST,
+            senderRaw = trimmed
+        )
+        conflictingIds.forEach { listEntryDao.deleteEntryById(it) }
+
+        val existing = SenderListConflictHelper.hasMatchingEntry(
+            entries = allEntries,
+            listType = ListType.WHITELIST,
+            senderRaw = trimmed
+        )
         if (!existing) {
             listEntryDao.insertEntry(
                 ListEntryEntity(
@@ -425,7 +440,6 @@ class SmartSmsRepository(
                 )
             )
         }
-        val threadKey = SenderClassifier.extractThreadKey(trimmed)
         messageDao.restoreAllFromThread(threadKey)
     }
 
@@ -436,15 +450,26 @@ class SmartSmsRepository(
     ) {
         val trimmed = senderRaw.trim()
         if (trimmed.isEmpty()) return
+        val threadKey = SenderClassifier.extractThreadKey(trimmed)
         val type = SenderClassifier.classify(trimmed)
         val entryType = if (type == SenderType.ALPHANUMERIC) {
             ListEntryType.ALPHANUMERIC_SENDER
         } else {
             ListEntryType.PHONE_NUMBER
         }
-        val existing = listEntryDao.getAllEntriesOnce().any {
-            it.listType == ListType.BLACKLIST && it.value.equals(trimmed, ignoreCase = true)
-        }
+        val allEntries = listEntryDao.getAllEntriesOnce()
+        val conflictingIds = SenderListConflictHelper.findConflictingIds(
+            entries = allEntries,
+            targetListType = ListType.WHITELIST,
+            senderRaw = trimmed
+        )
+        conflictingIds.forEach { listEntryDao.deleteEntryById(it) }
+
+        val existing = SenderListConflictHelper.hasMatchingEntry(
+            entries = allEntries,
+            listType = ListType.BLACKLIST,
+            senderRaw = trimmed
+        )
         if (!existing) {
             listEntryDao.insertEntry(
                 ListEntryEntity(
@@ -455,7 +480,6 @@ class SmartSmsRepository(
             )
         }
         if (moveExistingToBlocked) {
-            val threadKey = SenderClassifier.extractThreadKey(trimmed)
             val reason = blockReason ?: "گزارش اسپم و مسدودسازی فرستنده ($trimmed)"
             messageDao.blockThreadMessages(threadKey, BlockSource.BLACKLIST, reason)
         }
@@ -511,21 +535,40 @@ class SmartSmsRepository(
         }
     }
 
-    suspend fun deleteBlockedMessages(ids: List<Long>) {
-        if (ids.isNotEmpty()) {
-            messageDao.deleteBlockedMessagesByIds(ids)
-        }
+    suspend fun deleteBlockedMessages(ids: List<Long>): List<Long> {
+        if (ids.isEmpty()) return emptyList()
+        val sysIds = messageDao.getSystemSmsIdsForBlockedMessages(ids)
+        messageDao.deleteBlockedMessagesByIds(ids)
+        settingsPrefs.addDeletedSystemIds(sysIds)
+        return sysIds
     }
 
-    suspend fun deleteBlockedThread(threadKey: String) {
+    suspend fun deleteBlockedThread(threadKey: String): List<Long> {
+        val sysIds = messageDao.getSystemSmsIdsForBlockedThread(threadKey)
         messageDao.deleteBlockedThread(threadKey)
+        settingsPrefs.addDeletedSystemIds(sysIds)
+        return sysIds
     }
 
-    suspend fun deleteBlockedThreads(threadKeys: List<String>) {
-        threadKeys.forEach { messageDao.deleteBlockedThread(it) }
+    suspend fun deleteBlockedThreads(threadKeys: List<String>): List<Long> {
+        val allSysIds = mutableListOf<Long>()
+        threadKeys.forEach { key ->
+            allSysIds += messageDao.getSystemSmsIdsForBlockedThread(key)
+            messageDao.deleteBlockedThread(key)
+        }
+        settingsPrefs.addDeletedSystemIds(allSysIds)
+        return allSysIds
     }
 
-    suspend fun deleteSingleMessage(messageId: Long) = messageDao.deleteSingleMessage(messageId)
+    suspend fun deleteSingleMessage(messageId: Long): Long? {
+        val sysId = messageDao.getSystemSmsIdForMessage(messageId)
+        messageDao.deleteSingleMessage(messageId)
+        if (sysId != null) {
+            settingsPrefs.addDeletedSystemIds(listOf(sysId))
+        }
+        return sysId
+    }
+
     suspend fun getMessageIdsForThread(threadKey: String): List<Int> =
         messageDao.getMessageIdsForThread(threadKey).map { it.toInt() }
 
@@ -534,9 +577,13 @@ class SmartSmsRepository(
     suspend fun setThreadReadState(threadKey: String, isRead: Boolean) = messageDao.setThreadReadState(threadKey, isRead)
     suspend fun setThreadArchived(threadKey: String, archived: Boolean) = messageDao.setThreadArchived(threadKey, archived)
     suspend fun setThreadPinned(threadKey: String, pinned: Boolean) = messageDao.setThreadPinned(threadKey, pinned)
-    suspend fun deleteInboxThread(threadKey: String) {
+
+    suspend fun deleteInboxThread(threadKey: String): List<Long> {
+        val sysIds = messageDao.getSystemSmsIdsForInboxThread(threadKey)
         messageDao.deleteInboxThread(threadKey)
         settingsPrefs.clearThreadDraft(threadKey)
+        settingsPrefs.addDeletedSystemIds(sysIds)
+        return sysIds
     }
 
     suspend fun deleteListEntry(entryId: Long) = listEntryDao.deleteEntryById(entryId)
@@ -562,5 +609,43 @@ class SmartSmsRepository(
         val raw = "$threadKey|${PersianTextNormalizer.normalizePersian(body)}"
         val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray())
         return bytes.take(12).joinToString("") { "%02x".format(it) }
+    }
+}
+
+object SenderListConflictHelper {
+    private fun matchesSender(entry: ListEntryEntity, trimmedSender: String, threadKey: String): Boolean {
+        if (entry.entryType != ListEntryType.PHONE_NUMBER &&
+            entry.entryType != ListEntryType.ALPHANUMERIC_SENDER
+        ) {
+            return false
+        }
+        val valTrimmed = entry.value.trim()
+        if (valTrimmed.isEmpty()) return false
+        return valTrimmed.equals(trimmedSender, ignoreCase = true) ||
+            SenderClassifier.extractThreadKey(valTrimmed) == threadKey
+    }
+
+    fun findConflictingIds(
+        entries: List<ListEntryEntity>,
+        targetListType: ListType,
+        senderRaw: String
+    ): List<Long> {
+        val trimmed = senderRaw.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val threadKey = SenderClassifier.extractThreadKey(trimmed)
+        return entries
+            .filter { it.listType == targetListType && matchesSender(it, trimmed, threadKey) }
+            .map { it.id }
+    }
+
+    fun hasMatchingEntry(
+        entries: List<ListEntryEntity>,
+        listType: ListType,
+        senderRaw: String
+    ): Boolean {
+        val trimmed = senderRaw.trim()
+        if (trimmed.isEmpty()) return false
+        val threadKey = SenderClassifier.extractThreadKey(trimmed)
+        return entries.any { it.listType == listType && matchesSender(it, trimmed, threadKey) }
     }
 }

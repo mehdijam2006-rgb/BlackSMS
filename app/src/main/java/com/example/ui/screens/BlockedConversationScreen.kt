@@ -180,6 +180,7 @@ fun BlockedConversationScreen(
 
     val listState = rememberLazyListState()
     var initialScrollDone by remember(threadKey) { mutableStateOf(false) }
+    var hadMessages by remember(threadKey) { mutableStateOf(false) }
 
     BackHandler(enabled = isSearchOpen) {
         isSearchOpen = false
@@ -193,7 +194,13 @@ fun BlockedConversationScreen(
     }
 
     LaunchedEffect(messages.size) {
-        if (messages.isEmpty()) return@LaunchedEffect
+        if (messages.isEmpty()) {
+            if (hadMessages) {
+                onBack()
+            }
+            return@LaunchedEffect
+        }
+        hadMessages = true
         if (!initialScrollDone) {
             listState.scrollToItem(messages.lastIndex)
             initialScrollDone = true
@@ -786,7 +793,7 @@ private fun BlockedChatBubble(
                         style = MaterialTheme.typography.labelSmall,
                         color = textColor.copy(alpha = 0.72f)
                     )
-                    if (showSimBadge) {
+                    if (showSimBadge && message.simSlot > 0) {
                         val simLabel = if (strings.language == AppLanguage.EN) {
                             "SIM ${message.simSlot}"
                         } else {

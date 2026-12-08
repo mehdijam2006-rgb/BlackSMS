@@ -176,7 +176,11 @@ data class AppStrings(
     val msgBlockedThreadRestored: String,
     val msgBlockedThreadRestoredAndAllowed: String,
     val draftPrefix: String,
-    val draftAttachmentLabel: String
+    val draftAttachmentLabel: String,
+    val msgSendFailedError: String,
+    val msgMmsOpenedExternal: String,
+    val removeAttachmentDesc: String,
+    val attachmentPreviewLabel: String
 )
 
 val PersianStrings = AppStrings(
@@ -344,7 +348,11 @@ val PersianStrings = AppStrings(
     msgBlockedThreadRestored = "همه پیام‌های این فرستنده به صندوق بازیابی شدند.",
     msgBlockedThreadRestoredAndAllowed = "پیام‌ها بازیابی و فرستنده مجاز شد.",
     draftPrefix = "پیش‌نویس: ",
-    draftAttachmentLabel = "[پیوست]"
+    draftAttachmentLabel = "[پیوست]",
+    msgSendFailedError = "ارسال مستقیم با خطا مواجه شد؛ در پیام‌رسان سیستم باز شد.",
+    msgMmsOpenedExternal = "برای ارسال پیام تصویری (MMS)، پیام‌رسان سیستم باز شد.",
+    removeAttachmentDesc = "حذف پیوست",
+    attachmentPreviewLabel = "تصویر پیوست‌شده"
 )
 
 val EnglishStrings = AppStrings(
@@ -512,7 +520,11 @@ val EnglishStrings = AppStrings(
     msgBlockedThreadRestored = "All messages from this sender moved to Messages.",
     msgBlockedThreadRestoredAndAllowed = "Messages restored and sender allowed.",
     draftPrefix = "Draft: ",
-    draftAttachmentLabel = "[Attachment]"
+    draftAttachmentLabel = "[Attachment]",
+    msgSendFailedError = "Direct send failed; opened system SMS.",
+    msgMmsOpenedExternal = "Opened system messaging app to send photo MMS.",
+    removeAttachmentDesc = "Remove attachment",
+    attachmentPreviewLabel = "Attached photo"
 )
 
 val LocalStrings = staticCompositionLocalOf { PersianStrings }

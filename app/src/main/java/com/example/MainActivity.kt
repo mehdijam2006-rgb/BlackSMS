@@ -67,13 +67,18 @@ class MainActivity : ComponentActivity() {
         val scheme = data?.scheme?.lowercase()
 
         if (scheme in setOf("sms", "smsto", "mms", "mmsto")) {
-            val rawTarget = data?.schemeSpecificPart?.substringBefore('?')?.let { Uri.decode(it) }.orEmpty()
+            val rawTarget = data?.schemeSpecificPart
+                ?.substringBefore('?')
+                ?.let { Uri.decode(it) }
+                ?.trimStart('/')
+                ?.trim()
+                .orEmpty()
             val body = intent.getStringExtra("sms_body") ?: intent.getStringExtra(Intent.EXTRA_TEXT)
             if (rawTarget.isNotBlank() || !body.isNullOrBlank()) {
                 composeRecipientState = rawTarget.takeIf { it.isNotBlank() }
                 composeBodyState = body?.takeIf { it.isNotBlank() }
             }
-        } else if (action == Intent.ACTION_SEND && intent.type == "text/plain") {
+        } else if (action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
             if (!shared.isNullOrBlank()) {
                 composeBodyState = shared

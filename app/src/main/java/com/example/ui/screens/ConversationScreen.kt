@@ -233,18 +233,19 @@ fun ConversationScreen(
     }
 
     var activeOccurrenceIndex by remember(threadKey, chatSearchQuery, targetMessageId) {
-        val initialIndex = when {
-            allOccurrences.isEmpty() -> -1
-            targetMessageId != null -> allOccurrences.indexOfFirst { it.messageId == targetMessageId }
-                .takeIf { it >= 0 } ?: allOccurrences.lastIndex
-            else -> allOccurrences.lastIndex
-        }
-        mutableIntStateOf(initialIndex)
+        mutableIntStateOf(-1)
+    }
+    var appliedTargetOccurrence by remember(threadKey, chatSearchQuery, targetMessageId) {
+        mutableStateOf(false)
     }
 
-    LaunchedEffect(allOccurrences.size) {
+    LaunchedEffect(allOccurrences, targetMessageId) {
         if (allOccurrences.isEmpty()) {
             activeOccurrenceIndex = -1
+        } else if (!appliedTargetOccurrence && targetMessageId != null) {
+            val targetIdx = allOccurrences.indexOfFirst { it.messageId == targetMessageId }
+            activeOccurrenceIndex = if (targetIdx >= 0) targetIdx else allOccurrences.lastIndex
+            appliedTargetOccurrence = true
         } else if (activeOccurrenceIndex !in allOccurrences.indices) {
             activeOccurrenceIndex = allOccurrences.lastIndex
         }
@@ -252,6 +253,7 @@ fun ConversationScreen(
 
     val listState = rememberLazyListState()
     var initialScrollDone by remember(threadKey, targetMessageId) { mutableStateOf(false) }
+    var lastSeenMessageCount by remember(threadKey) { mutableIntStateOf(0) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -285,19 +287,26 @@ fun ConversationScreen(
 
     // Initial jump to targetMessageId (if launched from search result) or newest message (bottom)
     LaunchedEffect(messages.size, targetMessageId) {
-        if (messages.isEmpty()) return@LaunchedEffect
+        if (messages.isEmpty()) {
+            lastSeenMessageCount = 0
+            return@LaunchedEffect
+        }
         if (!initialScrollDone && targetMessageId != null) {
             val targetIdx = messages.indexOfFirst { it.id == targetMessageId }
             if (targetIdx >= 0) {
                 listState.scrollToItem(targetIdx)
                 initialScrollDone = true
+                lastSeenMessageCount = messages.size
                 return@LaunchedEffect
             }
         }
-        if (!isSearchOpen && targetMessageId == null) {
+        if (!initialScrollDone) {
             listState.scrollToItem(messages.lastIndex)
             initialScrollDone = true
+        } else if (!isSearchOpen && messages.size > lastSeenMessageCount) {
+            listState.animateScrollToItem(messages.lastIndex)
         }
+        lastSeenMessageCount = messages.size
     }
 
     // Scroll smoothly to the focused search occurrence inside the conversation
@@ -334,10 +343,12 @@ fun ConversationScreen(
                             photoUri = resolvedContact?.photoUri,
                             modifier = Modifier.size(38.dp)
                         )
-                        Column {
+                        Column(modifier = Modifier.weight(1f, fill = false)) {
                             Text(
                                 text = headerTitle,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (resolvedContact != null) {
@@ -348,7 +359,9 @@ fun ConversationScreen(
                                     senderType.labelFa
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -433,6 +446,47 @@ fun ConversationScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        attachmentUri?.let { uri ->
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    UriBitmapImage(
+                                        uriString = uri,
+                                        contentDescription = strings.attachmentPreviewLabel,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                    Text(
+                                        text = strings.attachmentPreviewLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            attachmentUri = null
+                                            hasEditedDraft = true
+                                            onDraftChange(replyText, null)
+                                        },
+                                        modifier = Modifier.testTag("conversation_remove_attachment_btn")
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = strings.removeAttachmentDesc)
+                                    }
+                                }
+                            }
+                        }
+
                         val parts = SmsPartCalculator.calculateParts(replyText)
                         if (replyText.isNotEmpty()) {
                             Text(
@@ -822,7 +876,8 @@ fun ConversationScreen(
             title = { Text(strings.detailsTitle) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(text = "${msg.senderRaw} (${msg.senderType.labelFa})", style = MaterialTheme.typography.bodyMedium)
+                    val typeDisplay = if (strings.language == AppLanguage.EN) msg.senderType.name else msg.senderType.labelFa
+                    Text(text = "${msg.senderRaw} ($typeDisplay)", style = MaterialTheme.typography.bodyMedium)
                     Text(
                         text = PersianFormatters.formatFullDateTime(msg.timestamp, strings.language),
                         style = MaterialTheme.typography.bodySmall

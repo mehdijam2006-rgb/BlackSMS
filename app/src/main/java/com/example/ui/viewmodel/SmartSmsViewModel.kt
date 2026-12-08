@@ -117,6 +117,9 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
     private val _hasSmsPermissions = MutableStateFlow(DefaultSmsHelper.hasAllSmsPermissions(appContext))
     val hasSmsPermissions: StateFlow<Boolean> = _hasSmsPermissions.asStateFlow()
 
+    private val _hasReadSmsPermission = MutableStateFlow(DefaultSmsHelper.hasReadSmsPermission(appContext))
+    val hasReadSmsPermission: StateFlow<Boolean> = _hasReadSmsPermission.asStateFlow()
+
     private val _hasContactsPermission = MutableStateFlow(DefaultSmsHelper.hasContactsPermission(appContext))
     val hasContactsPermission: StateFlow<Boolean> = _hasContactsPermission.asStateFlow()
 
@@ -332,6 +335,7 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshSystemStateAndSync(notifyUser: Boolean = false) {
         _hasSmsPermissions.value = DefaultSmsHelper.hasAllSmsPermissions(appContext)
+        _hasReadSmsPermission.value = DefaultSmsHelper.hasReadSmsPermission(appContext)
         _hasContactsPermission.value = DefaultSmsHelper.hasContactsPermission(appContext)
         _isDefaultSmsApp.value = DefaultSmsHelper.isDefaultSmsApp(appContext)
         _activeSims.value = DeviceSmsManager.getActiveSims(appContext)
@@ -469,10 +473,25 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         clearThreadDraft(SenderClassifier.extractThreadKey(recipientRaw))
         viewModelScope.launch {
             val simSlotNumber = (selectedSim?.slotIndex ?: 0) + 1
+            if (attachmentUri != null) {
+                val messageId = repository.recordOutgoingMessage(
+                    recipientRaw = recipientRaw,
+                    body = body,
+                    attachmentUri = attachmentUri,
+                    simSlot = simSlotNumber,
+                    deliveryStatus = DeliveryStatus.SENT
+                )
+                if (messageId > 0L) {
+                    SystemSmsLauncher.launchSystemMmsComposer(appContext, recipientRaw, body, attachmentUri)
+                    _snackbarMessages.emit(strings().msgMmsOpenedExternal)
+                }
+                return@launch
+            }
+
             val messageId = repository.recordOutgoingMessage(
                 recipientRaw = recipientRaw,
                 body = body,
-                attachmentUri = attachmentUri,
+                attachmentUri = null,
                 simSlot = simSlotNumber,
                 deliveryStatus = DeliveryStatus.SENDING
             )
@@ -497,7 +516,9 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
             } else {
                 repository.updateDeliveryStatus(messageId, DeliveryStatus.FAILED)
                 SystemSmsLauncher.launchSystemSmsComposer(appContext, recipientRaw, body)
-                _snackbarMessages.emit(strings().msgSendFailed)
+                _snackbarMessages.emit(
+                    if (outcome.missingPermission) strings().msgSendFailed else strings().msgSendFailedError
+                )
             }
         }
     }
@@ -507,10 +528,8 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
             val messageIds = repository.getMessageIdsForThread(threadKey)
             SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
             repository.markThreadRead(threadKey)
-            if (senderRaw.isNotBlank()) {
-                withContext(Dispatchers.IO) {
-                    DeviceSmsManager.markSenderReadInSystem(appContext, senderRaw)
-                }
+            withContext(Dispatchers.IO) {
+                DeviceSmsManager.markThreadReadInSystem(appContext, threadKey, senderRaw)
             }
         }
     }
@@ -519,6 +538,9 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             SmsNotificationHelper.cancelAllNotifications(appContext)
             repository.markAllInboxRead()
+            withContext(Dispatchers.IO) {
+                DeviceSmsManager.markAllReadInSystem(appContext)
+            }
             _snackbarMessages.emit(strings().msgAllMarkedRead)
         }
     }
@@ -528,6 +550,9 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
             if (isRead) {
                 val messageIds = repository.getMessageIdsForThread(threadKey)
                 SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
+                withContext(Dispatchers.IO) {
+                    DeviceSmsManager.markThreadReadInSystem(appContext, threadKey)
+                }
             }
             repository.setThreadReadState(threadKey, isRead)
         }
@@ -536,6 +561,7 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
     fun setThreadArchived(threadKey: String, archived: Boolean) {
         viewModelScope.launch {
             repository.setThreadArchived(threadKey, archived)
+            _selectedThreadKeys.value -= threadKey
             _snackbarMessages.emit(if (archived) strings().msgArchived else strings().msgUnarchived)
         }
     }
@@ -549,10 +575,14 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteInboxThread(threadKey: String) {
         _threadDraftOverrides.value = _threadDraftOverrides.value + (threadKey to DraftOverride(null))
+        _selectedThreadKeys.value -= threadKey
         viewModelScope.launch {
             val messageIds = repository.getMessageIdsForThread(threadKey)
             SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
-            repository.deleteInboxThread(threadKey)
+            val deletedSysIds = repository.deleteInboxThread(threadKey)
+            withContext(Dispatchers.IO) {
+                DeviceSmsManager.deleteSystemMessages(appContext, deletedSysIds)
+            }
             _snackbarMessages.emit(strings().msgThreadDeleted)
         }
     }
@@ -560,7 +590,12 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
     fun deleteSingleMessage(messageId: Long) {
         viewModelScope.launch {
             SmsNotificationHelper.suppressBlockedNotification(appContext, messageId.toInt())
-            repository.deleteSingleMessage(messageId)
+            val deletedSysId = repository.deleteSingleMessage(messageId)
+            if (deletedSysId != null) {
+                withContext(Dispatchers.IO) {
+                    DeviceSmsManager.deleteSystemMessages(appContext, listOf(deletedSysId))
+                }
+            }
             _snackbarMessages.emit(strings().msgMessageDeleted)
         }
     }
@@ -619,7 +654,10 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
             keys.forEach { key ->
                 val messageIds = repository.getMessageIdsForThread(key)
                 SmsNotificationHelper.cancelThreadNotifications(appContext, key, messageIds)
-                repository.deleteInboxThread(key)
+                val deletedSysIds = repository.deleteInboxThread(key)
+                withContext(Dispatchers.IO) {
+                    DeviceSmsManager.deleteSystemMessages(appContext, deletedSysIds)
+                }
             }
             _selectedThreadKeys.value = emptySet()
             _snackbarMessages.emit(strings().msgThreadDeleted)
@@ -654,10 +692,11 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun blockSenderQuick(senderRaw: String) {
         viewModelScope.launch {
-            val threadKey = com.example.domain.model.SenderClassifier.extractThreadKey(senderRaw)
+            val threadKey = SenderClassifier.extractThreadKey(senderRaw)
             val messageIds = repository.getMessageIdsForThread(threadKey)
             SmsNotificationHelper.cancelThreadNotifications(appContext, threadKey, messageIds)
             repository.addSenderToBlacklist(senderRaw, moveExistingToBlocked = true)
+            _selectedThreadKeys.value -= threadKey
             _snackbarMessages.emit(strings().msgSenderBlockedAndMoved(senderRaw))
         }
     }
@@ -692,7 +731,10 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         val ids = _selectedBlockedIds.value.toList()
         if (ids.isEmpty()) return
         viewModelScope.launch {
-            repository.deleteBlockedMessages(ids)
+            val deletedSysIds = repository.deleteBlockedMessages(ids)
+            withContext(Dispatchers.IO) {
+                DeviceSmsManager.deleteSystemMessages(appContext, deletedSysIds)
+            }
             _selectedBlockedIds.value = emptySet()
             _snackbarMessages.emit(strings().msgBlockedDeletedMany(ids.size))
         }
@@ -700,7 +742,10 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteSingleBlockedMessage(id: Long) {
         viewModelScope.launch {
-            repository.deleteBlockedMessages(listOf(id))
+            val deletedSysIds = repository.deleteBlockedMessages(listOf(id))
+            withContext(Dispatchers.IO) {
+                DeviceSmsManager.deleteSystemMessages(appContext, deletedSysIds)
+            }
             _selectedBlockedIds.value -= id
             _snackbarMessages.emit(strings().msgBlockedDeletedOne)
         }
@@ -708,7 +753,10 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
 
     fun deleteBlockedThread(threadKey: String) {
         viewModelScope.launch {
-            repository.deleteBlockedThread(threadKey)
+            val deletedSysIds = repository.deleteBlockedThread(threadKey)
+            withContext(Dispatchers.IO) {
+                DeviceSmsManager.deleteSystemMessages(appContext, deletedSysIds)
+            }
             _selectedBlockedThreadKeys.value -= threadKey
             _snackbarMessages.emit(strings().msgBlockedThreadDeleted)
         }
@@ -718,7 +766,10 @@ class SmartSmsViewModel(application: Application) : AndroidViewModel(application
         val keys = _selectedBlockedThreadKeys.value.toList()
         if (keys.isEmpty()) return
         viewModelScope.launch {
-            repository.deleteBlockedThreads(keys)
+            val deletedSysIds = repository.deleteBlockedThreads(keys)
+            withContext(Dispatchers.IO) {
+                DeviceSmsManager.deleteSystemMessages(appContext, deletedSysIds)
+            }
             _selectedBlockedThreadKeys.value = emptySet()
             _snackbarMessages.emit(strings().msgBlockedThreadDeleted)
         }

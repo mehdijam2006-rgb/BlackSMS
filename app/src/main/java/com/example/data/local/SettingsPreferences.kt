@@ -58,6 +58,7 @@ class SettingsPreferences(private val context: Context) {
         val HAS_SEEDED_DEFAULT_PHRASES = booleanPreferencesKey("has_seeded_default_phrases")
         val THREAD_DRAFTS_JSON = stringPreferencesKey("thread_drafts_json")
         val COMPOSE_DRAFT_JSON = stringPreferencesKey("compose_draft_json")
+        val DELETED_SYSTEM_IDS = stringPreferencesKey("deleted_system_sms_ids")
     }
 
     private val json = Json {
@@ -185,5 +186,31 @@ class SettingsPreferences(private val context: Context) {
 
     suspend fun clearComposeDraft() {
         saveComposeDraft(recipient = "", body = "", attachmentUri = null)
+    }
+
+    suspend fun getDeletedSystemIdsOnce(): Set<Long> {
+        val raw = context.smartSmsDataStore.data.first()[Keys.DELETED_SYSTEM_IDS].orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return raw.split(',').mapNotNull { it.trim().toLongOrNull() }.toSet()
+    }
+
+    suspend fun addDeletedSystemIds(ids: Collection<Long>) {
+        val valid = ids.filter { it != 0L }
+        if (valid.isEmpty()) return
+        context.smartSmsDataStore.edit { prefs ->
+            val current = prefs[Keys.DELETED_SYSTEM_IDS]
+                ?.split(',')
+                ?.mapNotNull { it.trim().toLongOrNull() }
+                ?.toMutableList()
+                ?: mutableListOf()
+            val seen = current.toHashSet()
+            for (id in valid) {
+                if (seen.add(id)) {
+                    current.add(id)
+                }
+            }
+            val bounded = if (current.size > 5000) current.takeLast(5000) else current
+            prefs[Keys.DELETED_SYSTEM_IDS] = bounded.joinToString(",")
+        }
     }
 }
